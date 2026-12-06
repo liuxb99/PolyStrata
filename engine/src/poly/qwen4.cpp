@@ -692,16 +692,18 @@ void Qwen4::alloc_caches() {
                 bool packed_ring = false;
 #if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP) && !defined(STRATA_USE_HIP)
                 const char* env = std::getenv("STRATA_QWEN4_NATIVE_Q4");
-                packed_ring = ring > 0 && env && env[0] == '1';
+                packed_ring = env && env[0] == '1';
 #endif
                 if (ring == 0 || packed_ring) {
                     S.k_q4 = (block_q4_0*) kv_alloc(q4_row, 1);
                     S.v_q4 = (block_q4_0*) kv_alloc(q4_row, 1);
                 }
+                if (!packed_ring) {
                 S.k_codes = (int8_t*) kv_alloc(codes_row, 1);
                 S.k_scales = (uint16_t*) kv_alloc(scales_row, 1);
                 S.v_codes = (int8_t*) kv_alloc(codes_row, 1);
                 S.v_scales = (uint16_t*) kv_alloc(scales_row, 1);
+                }
                 if (ring > 0 && !axes_) {
                     const size_t full = (size_t) opt_.max_context;
                     S.h_k_q4 = (block_q4_0*) hmalloc(full * q4_row, "pinned RAM attention k_q4");
