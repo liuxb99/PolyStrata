@@ -2356,7 +2356,6 @@ void Qwen4::attn(Block& B, CacheSlot& S, int il, int64_t pos, int n) {
     const uint16_t* kc = q8 ? nullptr : S.keys;
     const uint16_t* vc = q8 ? nullptr : S.vals;
 
-    if (use_qsa) {
         Kvq8 sparse_k = kq8, sparse_v = vq8;
 #if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP)
         const char* native_q4 = std::getenv("STRATA_QWEN4_NATIVE_Q4");
@@ -2365,6 +2364,7 @@ void Qwen4::attn(Block& B, CacheSlot& S, int il, int64_t pos, int n) {
             sparse_k.packed_q4 = S.k_q4; sparse_v.packed_q4 = S.v_q4;
         }
 #endif
+    if (use_qsa) {
         head_norm_rope(idx_qraw_, idx_dim_, fp(B.idx_q_norm), idx_q_, idx_dim_, idx_heads_, n_rot_, theta_scale_,
                        first, n, rms_eps_, st_, nullptr, axes, sections_, at ? at + 1 : nullptr);
         const int top_blocks = qsa_top_blocks(B.idx_block);
@@ -2385,14 +2385,14 @@ void Qwen4::attn(Block& B, CacheSlot& S, int il, int64_t pos, int n) {
     } else if (n >= kStageRows) {
         uint16_t* kw = q8 ? (uint16_t*) q8w_ : nullptr;
         uint16_t* vw = q8 ? kw + work_halves_ : nullptr;
-        if (!(fattn_ && (q8 ? fattn_q8(q_, kq8, vq8, pos, n, att_, head_dim_, n_head_, n_kv_, attn_scale_, score_,
+        if (!(fattn_ && (q8 ? fattn_q8(q_, sparse_k, sparse_v, pos, n, att_, head_dim_, n_head_, n_kv_, attn_scale_, score_,
                                        score_floats_, st_)
                             : fattn_f16(q_, S.keys, S.vals, pos, n, att_, head_dim_, n_head_, n_kv_, attn_scale_,
                                         score_, score_floats_, st_))))
             attend_batch(blas_, q_, kc, vc, pos, n, score_, score_floats_, awork_, att_, head_dim_, n_head_, n_kv_,
                          attn_scale_, st_, 0, 0, false, kq8, vq8, kw, vw, q8 ? work_halves_ : 0);
     } else if (!(fdec_ && pos >= fdec_from_ &&
-                 (q8 ? fdec_q8(q_, kq8, vq8, pos, n, at, at ? room(n) : 0, att_, head_dim_, n_head_, n_kv_,
+                 (q8 ? fdec_q8(q_, sparse_k, sparse_v, pos, n, at, at ? room(n) : 0, att_, head_dim_, n_head_, n_kv_,
                                attn_scale_, score_, score_floats_, st_)
                      : fdec_f16(q_, S.keys, S.vals, pos, n, at, at ? room(n) : 0, att_, head_dim_, n_head_, n_kv_,
                                 attn_scale_, score_, score_floats_, st_)))) {
