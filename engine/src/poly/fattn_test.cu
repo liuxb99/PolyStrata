@@ -365,7 +365,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string arg(argv[i]);
         if (arg == "batch") { batch=true; native=true; } else if (arg == "generic") { generic=true; native=true; decode=true; } else if (arg == "native") native = true; else if (arg == "dec") decode = true;
-        else if (arg == "gqa16") kHeads = 32;
+        else if (arg == "gqa16") kHeads = 32; else if (arg == "gqa2") kHeads = 4;
         else {
             std::fprintf(stderr, "usage: poly_fattn_test [dec] [gqa16]\n");
             return 2;
