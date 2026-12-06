@@ -314,9 +314,9 @@ int decode_main() {
     return bad ? 1 : 0;
 }
 
-int native_q4_prefill() {
+int native_q4_prefill(bool decode) {
     std::mt19937 rng(42);
-    const int rows=8192, n=64;
+    const int rows=8192, n=decode?4:64;
     Cache K=make(rng,rows), V=make(rng,rows);
     auto pack=[](Cache& c) {
         std::vector<block_q4_0> p(c.scales.size());
@@ -342,14 +342,14 @@ int native_q4_prefill() {
     int bad=0;
     for(int pos:{0,37,4095,8000}) {
         for(size_t room:{kScore,size_t(1)<<20}) {
-            bool ok=fattn_q8(dq,a,b,pos,n,out,kDim,kHeads,kKvHeads,1.f/16,scratch,room,nullptr);
+            bool ok=decode ? fdec_q8(dq,a,b,pos,n,nullptr,0,out,kDim,kHeads,kKvHeads,1.f/16,scratch,room,nullptr) : fattn_q8(dq,a,b,pos,n,out,kDim,kHeads,kKvHeads,1.f/16,scratch,room,nullptr);
             if(!ok || cudaDeviceSynchronize()!=cudaSuccess) return 1;
             auto ref=download(out,q.size());
-            ok=fattn_q8(dq,x,y,pos,n,out,kDim,kHeads,kKvHeads,1.f/16,scratch,room,nullptr);
+            ok=decode ? fdec_q8(dq,x,y,pos,n,nullptr,0,out,kDim,kHeads,kKvHeads,1.f/16,scratch,room,nullptr) : fattn_q8(dq,x,y,pos,n,out,kDim,kHeads,kKvHeads,1.f/16,scratch,room,nullptr);
             if(!ok || cudaDeviceSynchronize()!=cudaSuccess) return 1;
             auto got=download(out,q.size());
             bool pass=std::memcmp(ref.data(),got.data(),q.size()*4)==0 && std::all_of(got.begin(),got.end(),[](float f){return std::isfinite(f);});
-            std::printf("%s native Q4 prefill pos=%d scratch=%zu group=%d\n",pass?"PASS":"FAIL",pos,room,kHeads/kKvHeads);
+            std::printf("%s native Q4 %s pos=%d scratch=%zu group=%d\n",pass?"PASS":"FAIL",decode?"decode":"prefill",pos,room,kHeads/kKvHeads);
             bad+=!pass;
         }
     }
@@ -382,7 +382,7 @@ int main(int argc, char** argv) {
         std::printf("FAIL: unsupported shape or insufficient scratch accepted\n");
         return 1;
     }
-    if (native) return native_q4_prefill();
+    if (native) return native_q4_prefill(decode);
     if (decode) {
         if (!fdec_fits(kDim, kHeads, kKvHeads, 172032, kScore)) {
             std::printf("no decode kernel for this card\n");

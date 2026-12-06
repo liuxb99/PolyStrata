@@ -310,12 +310,22 @@ __device__ __forceinline__ float scale_of(const uint4& v, int b) {   // half b o
 // token comes out the same to the bit whatever tokens the launch has beside it.  The dimensions are numbered as
 // suits the reads (a thread's 8 values of a block of K, its 8 dimensions of V), which the sums don't see.  F16: an
 // fp16 cache (kc and vc are halves, no scales), read as it is.
+__device__ __forceinline__ uint4 packed_codes8(const void* p, size_t at) {
+    const auto& b = static_cast<const block_q4_0*>(p)[at / 32];
+    uint32_t lo=0, hi=0;
+    for(int j=0;j<8;++j) {
+        int d=(at+j)&31;
+        uint32_t c=uint8_t(int((b.qs[d&15]>>(d<16?0:4))&15)-8);
+        if(j<4) lo|=c<<(8*j); else hi|=c<<(8*(j-4));
+    }
+    return make_uint4(lo,hi,0,0);
+}
 template <int MT, bool F16, int Group>
 __global__ void __launch_bounds__(kDecWarps * WARP_SIZE)
 fdec_kernel(const float* __restrict__ q, const void* __restrict__ kc, const uint16_t* __restrict__ ks,
             const void* __restrict__ vc, const uint16_t* __restrict__ vs, long long pos,
             const long long* __restrict__ at, int first, int tokens, int total_tokens, bool whole, int n_head,
-            int kv_heads, float scale, float* __restrict__ part, float* __restrict__ ml, size_t rs, int keys) {
+            int kv_heads, float scale, float* __restrict__ part, float* __restrict__ ml, size_t rs, int keys, bool packed) {
     constexpr int Q = MT * 16, QS = kD + 8, PS = kTile + 8;
     __shared__ __align__(16) half Qs[Q * QS];
     __shared__ __align__(16) half Ps[Q * PS];
@@ -337,8 +347,8 @@ fdec_kernel(const float* __restrict__ q, const void* __restrict__ kc, const uint
     const size_t width = rs, swidth = rs / 32;             // a row's values in the cache (Kvq8::rs)
     const char* kg = (const char*) kc + (size_t) grp * kD * E;
     const char* vg = (const char*) vc + ((size_t) grp * kD + 64 * w + 8 * g8) * E;
-    const uint16_t* ksg = F16 ? nullptr : ks + (size_t) grp * (kD / 32);
-    const uint16_t* vsg = F16 ? nullptr : vs + (size_t) grp * (kD / 32) + (64 * w + 8 * g8) / 32;
+    const uint16_t* ksg = (F16 || packed) ? nullptr : ks + (size_t) grp * (kD / 32);
+    const uint16_t* vsg = (F16 || packed) ? nullptr : vs + (size_t) grp * (kD / 32) + (64 * w + 8 * g8) / 32;
     float m[MT][2], l[MT][2], o[MT][8][4];
 #pragma unroll
     for (int mt = 0; mt < MT; ++mt) {
@@ -363,11 +373,17 @@ fdec_kernel(const float* __restrict__ q, const void* __restrict__ kc, const uint
             for (int b = 0; b < 8; ++b)
                 kx[nt][b] = key > last ? make_uint4(kZero, kZero, kZero, kZero)
                           : F16 ? *reinterpret_cast<const uint4*>(kg + (key * width + 32 * b + 8 * t) * E)
-                                : widen(*reinterpret_cast<const uint2*>(kg + key * width + 32 * b + 8 * t));
+                                : packed ? packed_codes8(kc, key * width + grp * kD + 32 * b + 8 * t) : widen(*reinterpret_cast<const uint2*>(kg + key * width + 32 * b + 8 * t));
 #pragma unroll
             for (int j = 0; j < 2; ++j) {
                 const long long k2 = tb + 16 * w + 8 * nt + 2 * t + j;
-                if (!F16 && k2 <= last) ksc[nt][j] = *reinterpret_cast<const uint4*>(ksg + k2 * swidth);
+                if (!F16 && k2 <= last) {
+                    if (packed) {
+                        uint16_t ss[8];
+                        for(int b=0;b<8;++b) ss[b]=static_cast<const block_q4_0*>(kc)[k2*swidth+grp*8+b].d;
+                        ksc[nt][j]=make_uint4(uint32_t(ss[0])|(uint32_t(ss[1])<<16),uint32_t(ss[2])|(uint32_t(ss[3])<<16),uint32_t(ss[4])|(uint32_t(ss[5])<<16),uint32_t(ss[6])|(uint32_t(ss[7])<<16));
+                    } else ksc[nt][j] = *reinterpret_cast<const uint4*>(ksg + k2 * swidth);
+                }
             }
         }
 #pragma unroll
@@ -377,8 +393,8 @@ fdec_kernel(const float* __restrict__ q, const void* __restrict__ kc, const uint
                 const long long key = tb + 16 * kk + 2 * t + (i & 1) + 8 * (i >> 1);
                 vx[kk][i] = key > last ? make_uint4(kZero, kZero, kZero, kZero)
                           : F16 ? *reinterpret_cast<const uint4*>(vg + key * width * E)
-                                : widen(*reinterpret_cast<const uint2*>(vg + key * width));
-                if (!F16 && key <= last) vsc[kk][i] = vsg[key * swidth];
+                                : packed ? packed_codes8(vc,key*width+grp*kD+64*w+8*g8) : widen(*reinterpret_cast<const uint2*>(vg + key * width));
+                if (!F16 && key <= last) vsc[kk][i] = packed ? static_cast<const block_q4_0*>(vc)[key*swidth+(grp*kD+64*w+8*g8)/32].d : vsg[key * swidth];
             }
         // S = Q K^T, a 32-value block (two k-steps) at a time, then times the keys' scales of the block
         float s[MT][2][4];
@@ -649,7 +665,7 @@ namespace {
 template <bool F16, int Group>
 bool run_dec(const float* q, const void* kc, const uint16_t* ks, const void* vc, const uint16_t* vs, int64_t pos, int n,
              const long long* at, int room, float* out, int dim, int n_head, int kv_heads, float scale, float* scratch,
-             size_t scratch_floats, void* stream, bool whole, float* ml_out, size_t rs = 0) {
+             size_t scratch_floats, void* stream, bool whole, float* ml_out, size_t rs = 0, bool packed = false) {
     const int rows = (int) (at ? room : pos + n);   // a recorded launch is sized for `room` rows
     if (n <= 0 || rows <= 0 || !kc || !vc || !fdec_fits(dim, n_head, kv_heads, rows, scratch_floats)) return false;
     if (!rs) rs = size_t(kv_heads) * dim;
@@ -662,7 +678,7 @@ bool run_dec(const float* q, const void* kc, const uint16_t* ks, const void* vc,
         const dim3 blocks(splits, kv_heads);
         const auto kernel = c * Group <= 16 ? fdec_kernel<1, F16, Group> : fdec_kernel<2, F16, Group>;
         kernel<<<blocks, kDecWarps * WARP_SIZE, 0, s>>>(q, kc, ks, vc, vs, (long long) pos, at, first, c, n, whole,
-                                                        n_head, kv_heads, scale, scratch, ml, rs, keys);
+                                                        n_head, kv_heads, scale, scratch, ml, rs, keys, packed);
         fdec_merge_kernel<Group><<<dim3(n_head, c), kD, 0, s>>>(scratch, ml, out, (long long) pos, at, first, n, whole,
                                                                 n_head, kv_heads, ml_out, keys);
     }
@@ -675,6 +691,10 @@ bool run_dec(const float* q, const void* kc, const uint16_t* ks, const void* vc,
 bool fdec_q8(const float* q, Kvq8 kq8, Kvq8 vq8, int64_t pos, int n, const long long* at, int room, float* out,
              int dim, int n_head, int kv_heads, float scale, float* scratch, size_t scratch_floats, void* stream,
              bool whole, float* ml_out) {
+    if (kq8.packed_q4 && vq8.packed_q4 && kq8.rs == vq8.rs) {
+        if (n_head == 16 * kv_heads) return run_dec<false,16>(q,kq8.packed_q4,nullptr,vq8.packed_q4,nullptr,pos,n,at,room,out,dim,n_head,kv_heads,scale,scratch,scratch_floats,stream,whole,ml_out,kq8.rs,true);
+        return run_dec<false,8>(q,kq8.packed_q4,nullptr,vq8.packed_q4,nullptr,pos,n,at,room,out,dim,n_head,kv_heads,scale,scratch,scratch_floats,stream,whole,ml_out,kq8.rs,true);
+    }
     // the keys' and the values' rows are one stride apart: a layout either interleaves both or neither
     return kq8.scales && vq8.scales && kq8.rs == vq8.rs &&
            (n_head == 16 * kv_heads
