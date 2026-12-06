@@ -11,3 +11,7 @@ Shared lifecycle: engine/src/poly/qwen4.cpp. Audit allocation, append, staging, 
 Acceptance: compare same packed blocks against exact Q8 expansion, then attention outputs for ring/non-ring, 128/256 head dims, split/batch, MTP and cache restore. Measure actual allocation and end-to-end throughput. CUDA SM89 first; Metal ARM64 separately. No production service replacement until runtime validation. No model weights or local configs in Git.
 
 Status: design only; no kernel changes or runtime claims.
+
+## Full Q4 scope
+Audit all supported model families, not just Qwen4. engine.cpp:2553 currently gates Q4 to qwen35, qwen4, inkling2 and inkling2_loop. Qwen35 also expands Q4 to Q8 in qwen35.cpp (append, ring staging, restore and multi-sequence). Inkling2 native support must be audited rather than assumed complete. Other families require explicit support or clear rejection, never silent fallback.
+Acceptance matrix: allocation, prefill, decode, MTP, DFlash2, vision, prompt/conversation cache, streaming, ring, BasinKV, multi-model switch, CUDA and Metal. Persistent full Q8/FP16 replicas are forbidden in native Q4 mode; bounded transient scratch and higher precision accumulation are allowed. Unsupported combinations must be reported explicitly. No production changes until verified.
