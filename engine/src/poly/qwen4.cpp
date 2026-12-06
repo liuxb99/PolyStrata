@@ -2038,6 +2038,11 @@ void Qwen4::attn_stream_qsa(Block& B, CacheSlot& CS, int, int64_t pos, int n, co
                            cudaMemcpyDeviceToHost, cs(st_)), "qsa sel_count d2h");
         ck(cudaStreamSynchronize(cs(st_)), "qsa stream gather sync");
         KvStage& S = kv_stage_[0];
+        bool native_q4 = false;
+#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP)
+        const char* env = std::getenv("STRATA_QWEN4_NATIVE_Q4");
+        native_q4 = opt_.kv_format == KvFmt::kQ4_0 && env && env[0] == '1';
+#endif
         for (int t = 0; t < m; ++t) {
             const int cnt = h_sel_count_[t];
             const int32_t* ids = h_sel_ids_ + (size_t) t * (size_t) qsa_sel_cap_;
@@ -2049,8 +2054,8 @@ void Qwen4::attn_stream_qsa(Block& B, CacheSlot& CS, int, int64_t pos, int n, co
                 }
                 ck(cudaMemcpyAsync(S.k_q4, h_qsa_k_, (size_t) cnt * q4_row, cudaMemcpyHostToDevice, cs(st_)), "qsa k_q4");
                 ck(cudaMemcpyAsync(S.v_q4, h_qsa_v_, (size_t) cnt * q4_row, cudaMemcpyHostToDevice, cs(st_)), "qsa v_q4");
-                dequant_q4_to_q8(S.k_q4, S.k_codes, S.k_scales, (int) kv_stride, cnt, st_);
-                dequant_q4_to_q8(S.v_q4, S.v_codes, S.v_scales, (int) kv_stride, cnt, st_);
+                if (!native_q4) dequant_q4_to_q8(S.k_q4, S.k_codes, S.k_scales, (int) kv_stride, cnt, st_);
+                if (!native_q4) dequant_q4_to_q8(S.v_q4, S.v_codes, S.v_scales, (int) kv_stride, cnt, st_);
             } else if (opt_.kv_format == KvFmt::kQ8_0) {
                 for (int j = 0; j < cnt; ++j) {
                     const size_t c = (size_t) ids[j];
@@ -2072,11 +2077,14 @@ void Qwen4::attn_stream_qsa(Block& B, CacheSlot& CS, int, int64_t pos, int n, co
                 ck(cudaMemcpyAsync(S.keys, h_qsa_k_, (size_t) cnt * f16_row, cudaMemcpyHostToDevice, cs(st_)), "qsa k16");
                 ck(cudaMemcpyAsync(S.vals, h_qsa_v_, (size_t) cnt * f16_row, cudaMemcpyHostToDevice, cs(st_)), "qsa v16");
             }
+            Kvq8 kp = q8 ? Kvq8{S.k_codes, S.k_scales} : Kvq8{};
+            Kvq8 vp = q8 ? Kvq8{S.v_codes, S.v_scales} : Kvq8{};
+            if (native_q4) { kp = {}; vp = {}; kp.packed_q4 = S.k_q4; vp.packed_q4 = S.v_q4; }
             // Attend over contiguous rows [0..cnt) using dense attend() for this 1 token!
             attend(q + (size_t) (off + t) * hq, q8 ? nullptr : S.keys, q8 ? nullptr : S.vals, cnt - 1, 1,
                    score_, 1, out + (size_t) (off + t) * hq, head_dim_, n_head_, n_kv_, attn_scale_, st_,
                    0, 0, false, nullptr, 0, score_floats_,
-                   q8 ? Kvq8{S.k_codes, S.k_scales} : Kvq8{}, q8 ? Kvq8{S.v_codes, S.v_scales} : Kvq8{});
+                   kp, vp);
             ck(cudaStreamSynchronize(cs(st_)), "qsa token sync");
         }
     }
