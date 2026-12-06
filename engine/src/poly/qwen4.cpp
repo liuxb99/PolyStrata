@@ -2544,8 +2544,8 @@ void Qwen4::attn_rows(Block& B, CacheSlot& S, int, int n) {
         Kvq8 kq{}, vq{};
         uint16_t *kc = nullptr, *vc = nullptr;
         if (q4) {
-            kq = {(int8_t*) seq_buf(r.seq, S.k_codes), (uint16_t*) seq_buf(r.seq, S.k_scales), 0};
-            vq = {(int8_t*) seq_buf(r.seq, S.v_codes), (uint16_t*) seq_buf(r.seq, S.v_scales), 0};
+            kq = {(int8_t*) (S.k_codes ? seq_buf(r.seq, S.k_codes) : nullptr), (uint16_t*) (S.k_scales ? seq_buf(r.seq, S.k_scales) : nullptr), 0};
+            vq = {(int8_t*) (S.v_codes ? seq_buf(r.seq, S.v_codes) : nullptr), (uint16_t*) (S.v_scales ? seq_buf(r.seq, S.v_scales) : nullptr), 0};
             block_q4_0* kb = (block_q4_0*) seq_buf(r.seq, S.k_q4);
             block_q4_0* vb = (block_q4_0*) seq_buf(r.seq, S.v_q4);
             store_q4_at(k_ + (size_t) i * kv, kb, (int) kv, ai, m, 0, st_);
