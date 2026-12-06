@@ -1887,7 +1887,7 @@ void Qwen4::prefetch_layer(int il, int n) {
 
 void Qwen4::attn_piece(const float* q, const uint16_t* kc, const uint16_t* vc, Kvq8 kq8, Kvq8 vq8, int64_t pos, int n,
                        bool whole, float* out, float* ml_out, bool fd) {
-    const bool q8 = (kq8.codes != nullptr && vq8.codes != nullptr);
+    const bool q8 = (kq8.codes != nullptr && vq8.codes != nullptr) || (kq8.packed_q4 && vq8.packed_q4);
     if (n >= kStageRows) {
         uint16_t* kw = q8 ? (uint16_t*) q8w_ : nullptr;
         uint16_t* vw = q8 ? kw + work_halves_ : nullptr;
@@ -1979,12 +1979,20 @@ void Qwen4::attn_stream_dense(CacheSlot& B, int slot_idx, int64_t pos, int n, co
         }
         ck(cudaStreamWaitEvent(cs(st_), (cudaEvent_t) kv_ev_[buf], 0), "wait kv stage");
         const KvStage& S = kv_stage_[buf];
-        if (opt_.kv_format == KvFmt::kQ4_0) {
+        bool native_q4 = false;
+#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP)
+        const char* env = std::getenv("STRATA_QWEN4_NATIVE_Q4");
+        native_q4 = opt_.kv_format == KvFmt::kQ4_0 && env && env[0] == '1';
+#endif
+        if (opt_.kv_format == KvFmt::kQ4_0 && !native_q4) {
             dequant_q4_to_q8(S.k_q4, S.k_codes, S.k_scales, (int) kv_stride, (int) step, st_);
             dequant_q4_to_q8(S.v_q4, S.v_codes, S.v_scales, (int) kv_stride, (int) step, st_);
         }
-        eval_piece(q8 ? nullptr : S.keys, q8 ? nullptr : S.vals, q8 ? Kvq8{S.k_codes, S.k_scales} : Kvq8{},
-                   q8 ? Kvq8{S.v_codes, S.v_scales} : Kvq8{}, c0, (int) step, c0 == 0);
+        Kvq8 kp = q8 ? Kvq8{S.k_codes, S.k_scales} : Kvq8{};
+        Kvq8 vp = q8 ? Kvq8{S.v_codes, S.v_scales} : Kvq8{};
+        if (native_q4) { kp = {}; vp = {}; kp.packed_q4 = S.k_q4; vp.packed_q4 = S.v_q4; }
+        eval_piece(q8 ? nullptr : S.keys, q8 ? nullptr : S.vals, kp,
+                   vp, c0, (int) step, c0 == 0);
         ck(cudaEventRecord((cudaEvent_t) kv_use_ev_[buf], cs(st_)), "kv stage used");
     }
 
