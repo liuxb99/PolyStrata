@@ -2506,8 +2506,17 @@ void Qwen4::attn_rows(Block& B, CacheSlot& S, int, int n) {
             block_q4_0* vb = (block_q4_0*) seq_buf(r.seq, S.v_q4);
             store_q4_at(k_ + (size_t) i * kv, kb, (int) kv, ai, m, 0, st_);
             store_q4_at(v_ + (size_t) i * kv, vb, (int) kv, ai, m, 0, st_);
+#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP)
+            const char* native_q4 = std::getenv("STRATA_QWEN4_NATIVE_Q4");
+            if (native_q4 && native_q4[0] == '1') {
+                kq = {}; vq = {};
+                kq.packed_q4 = kb; vq.packed_q4 = vb;
+            } else
+#endif
+            {
             dequant_q4_to_q8(kb, (int8_t*) kq.codes, (uint16_t*) kq.scales, (int) kv, m, st_, ai);
             dequant_q4_to_q8(vb, (int8_t*) vq.codes, (uint16_t*) vq.scales, (int) kv, m, st_, ai);
+            }
         } else if (q8) {
             kq = {(int8_t*) seq_buf(r.seq, S.k_codes), (uint16_t*) seq_buf(r.seq, S.k_scales), kv_rs_};
             vq = {(int8_t*) seq_buf(r.seq, S.v_codes), (uint16_t*) seq_buf(r.seq, S.v_scales), kv_rs_};
