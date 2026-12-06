@@ -2390,14 +2390,14 @@ void Qwen4::attn(Block& B, CacheSlot& S, int il, int64_t pos, int n) {
                             : fattn_f16(q_, S.keys, S.vals, pos, n, att_, head_dim_, n_head_, n_kv_, attn_scale_,
                                         score_, score_floats_, st_))))
             attend_batch(blas_, q_, kc, vc, pos, n, score_, score_floats_, awork_, att_, head_dim_, n_head_, n_kv_,
-                         attn_scale_, st_, 0, 0, false, kq8, vq8, kw, vw, q8 ? work_halves_ : 0);
+                         attn_scale_, st_, 0, 0, false, sparse_k, sparse_v, kw, vw, q8 ? work_halves_ : 0);
     } else if (!(fdec_ && pos >= fdec_from_ &&
                  (q8 ? fdec_q8(q_, sparse_k, sparse_v, pos, n, at, at ? room(n) : 0, att_, head_dim_, n_head_, n_kv_,
                                attn_scale_, score_, score_floats_, st_)
                      : fdec_f16(q_, S.keys, S.vals, pos, n, at, at ? room(n) : 0, att_, head_dim_, n_head_, n_kv_,
                                 attn_scale_, score_, score_floats_, st_)))) {
         attend(q_, kc, vc, pos, n, score_, chunk_, att_, head_dim_, n_head_, n_kv_, attn_scale_, st_,
-               0, 0, false, at, at ? room(n) : 0, 0, kq8, vq8, nullptr, score_floats_);
+               0, 0, false, at, at ? room(n) : 0, 0, sparse_k, sparse_v, nullptr, score_floats_);
     }
 
 #if !defined(STRATA_GPU_METAL)
