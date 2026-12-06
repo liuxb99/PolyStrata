@@ -1721,7 +1721,7 @@ void Qwen4::store_ring(CacheSlot& B, int64_t pos, int n, const float* ks, const 
                     ck(cudaMemcpyAsync(B.v_q4, q4_stage_v_ + (size_t) n1 * nb, (size_t) n2 * q4_row, cudaMemcpyDeviceToDevice, cs(st_)), "ring wrap V");
                 }
             }
-            if (p0 + step <= ring) {
+            else if (p0 + step <= ring) {
                 dequant_q4_to_q8(q4_stage_k_, B.k_codes + (size_t) p0 * kv_stride, B.k_scales + (size_t) p0 * nb,
                                  kv_stride, step, st_);
                 dequant_q4_to_q8(q4_stage_v_, B.v_codes + (size_t) p0 * kv_stride, B.v_scales + (size_t) p0 * nb,
@@ -3196,6 +3196,7 @@ void Qwen4::sync_hot_ring(int64_t pos) {
                     ck(cudaMemcpy(B.v_q4 + (size_t) p0 * nb, (const uint8_t*) B.h_v_q4 + (size_t) r * q4_row,
                                   (size_t) chunk * q4_row, cudaMemcpyHostToDevice), "restore packed ring V");
                 }
+                else {
                 ck(cudaMemcpy(q4_stage_k_, (const uint8_t*) B.h_k_q4 + (size_t) r * q4_row,
                               (size_t) chunk * q4_row, cudaMemcpyHostToDevice), "sync_hot_ring k_q4");
                 ck(cudaMemcpy(q4_stage_v_, (const uint8_t*) B.h_v_q4 + (size_t) r * q4_row,
@@ -3204,6 +3205,7 @@ void Qwen4::sync_hot_ring(int64_t pos) {
                                  kv_stride, chunk, st_);
                 dequant_q4_to_q8(q4_stage_v_, B.v_codes + (size_t) p0 * kv_stride, B.v_scales + (size_t) p0 * nb,
                                  kv_stride, chunk, st_);
+                }
                 r += chunk;
             }
         }
