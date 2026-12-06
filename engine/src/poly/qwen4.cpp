@@ -1917,7 +1917,7 @@ void Qwen4::attn_stream_dense(CacheSlot& B, int slot_idx, int64_t pos, int n, co
     const bool q8 = codes_read();
     const bool fd = fdec_ && pos >= fdec_from_;
     if (pos + n <= ring) {
-        const Kvq8 kq8{B.k_codes, B.k_scales}, vq8{B.v_codes, B.v_scales};
+        const Kvq8 kq8 = B.k_q4 ? Kvq8{nullptr, nullptr, 0, 0, B.k_q4} : Kvq8{B.k_codes, B.k_scales}, vq8 = B.v_q4 ? Kvq8{nullptr, nullptr, 0, 0, B.v_q4} : Kvq8{B.v_codes, B.v_scales};
         if (n >= kStageRows) {
             uint16_t* kw = q8 ? (uint16_t*) q8w_ : nullptr;
             uint16_t* vw = q8 ? kw + work_halves_ : nullptr;
@@ -2009,12 +2009,12 @@ void Qwen4::attn_stream_dense(CacheSlot& B, int slot_idx, int64_t pos, int n, co
     const int m1 = ring - p0;
     const int m2 = p0;
     eval_piece(q8 ? nullptr : B.keys + (size_t) p0 * kv_stride, q8 ? nullptr : B.vals + (size_t) p0 * kv_stride,
-               q8 ? Kvq8{B.k_codes + (size_t) p0 * kv_stride, B.k_scales + (size_t) p0 * s_stride} : Kvq8{},
-               q8 ? Kvq8{B.v_codes + (size_t) p0 * kv_stride, B.v_scales + (size_t) p0 * s_stride} : Kvq8{},
+               q8 ? (B.k_q4 ? Kvq8{nullptr, nullptr, 0, 0, B.k_q4 + (size_t) p0 * s_stride} : Kvq8{B.k_codes + (size_t) p0 * kv_stride, B.k_scales + (size_t) p0 * s_stride}) : Kvq8{},
+               q8 ? (B.v_q4 ? Kvq8{nullptr, nullptr, 0, 0, B.v_q4 + (size_t) p0 * s_stride} : Kvq8{B.v_codes + (size_t) p0 * kv_stride, B.v_scales + (size_t) p0 * s_stride}) : Kvq8{},
                cold, m1, false);
     if (m2 > 0)
         eval_piece(q8 ? nullptr : B.keys, q8 ? nullptr : B.vals,
-                   q8 ? Kvq8{B.k_codes, B.k_scales} : Kvq8{}, q8 ? Kvq8{B.v_codes, B.v_scales} : Kvq8{},
+                   q8 ? (B.k_q4 ? Kvq8{nullptr, nullptr, 0, 0, B.k_q4} : Kvq8{B.k_codes, B.k_scales}) : Kvq8{}, q8 ? (B.v_q4 ? Kvq8{nullptr, nullptr, 0, 0, B.v_q4} : Kvq8{B.v_codes, B.v_scales}) : Kvq8{},
                    cold + m1, m2, false);
 }
 
@@ -2044,7 +2044,7 @@ void Qwen4::attn_stream_qsa(Block& B, CacheSlot& CS, int, int64_t pos, int n, co
         // If all rows of this sub-batch still fit in VRAM ring without wrapping, attend directly from VRAM.
         if (pos + off + m <= ring) {
             q4_qsa_attend(q + (size_t) off * hq, q8 ? nullptr : CS.keys, q8 ? nullptr : CS.vals,
-                          q8 ? Kvq8{CS.k_codes, CS.k_scales} : Kvq8{}, q8 ? Kvq8{CS.v_codes, CS.v_scales} : Kvq8{},
+                          q8 ? (CS.k_q4 ? Kvq8{nullptr, nullptr, 0, 0, CS.k_q4} : Kvq8{CS.k_codes, CS.k_scales}) : Kvq8{}, q8 ? (CS.v_q4 ? Kvq8{nullptr, nullptr, 0, 0, CS.v_q4} : Kvq8{CS.v_codes, CS.v_scales}) : Kvq8{},
                           qsa_sel_ids_, qsa_sel_cap_, qsa_sel_count_, out + (size_t) off * hq,
                           score_, score_floats_, head_dim_, n_head_, n_kv_, m, attn_scale_, 0, st_);
             continue;
