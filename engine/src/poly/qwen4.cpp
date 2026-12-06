@@ -1707,6 +1707,15 @@ void Qwen4::store_ring(CacheSlot& B, int64_t pos, int n, const float* ks, const 
             const float* vf = vs + (size_t) s0 * kv_stride;
             store_q4(kf, q4_stage_k_, kv_stride, 0, step, st_);
             store_q4(vf, q4_stage_v_, kv_stride, 0, step, st_);
+            if (B.k_q4 && B.v_q4) {
+                const int n1 = std::min(step, ring - p0), n2 = step - n1;
+                ck(cudaMemcpyAsync(B.k_q4 + (size_t) p0 * nb, q4_stage_k_, (size_t) n1 * q4_row, cudaMemcpyDeviceToDevice, cs(st_)), "ring packed K");
+                ck(cudaMemcpyAsync(B.v_q4 + (size_t) p0 * nb, q4_stage_v_, (size_t) n1 * q4_row, cudaMemcpyDeviceToDevice, cs(st_)), "ring packed V");
+                if (n2) {
+                    ck(cudaMemcpyAsync(B.k_q4, q4_stage_k_ + (size_t) n1 * nb, (size_t) n2 * q4_row, cudaMemcpyDeviceToDevice, cs(st_)), "ring wrap K");
+                    ck(cudaMemcpyAsync(B.v_q4, q4_stage_v_ + (size_t) n1 * nb, (size_t) n2 * q4_row, cudaMemcpyDeviceToDevice, cs(st_)), "ring wrap V");
+                }
+            }
             if (p0 + step <= ring) {
                 dequant_q4_to_q8(q4_stage_k_, B.k_codes + (size_t) p0 * kv_stride, B.k_scales + (size_t) p0 * nb,
                                  kv_stride, step, st_);
