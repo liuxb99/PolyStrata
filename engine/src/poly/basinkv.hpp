@@ -96,6 +96,13 @@ struct BasinKvConfig {
     }
 };
 
+// Packed Q4_0 storage geometry for the future hot-slab backend.
+// This does not enable Q4 storage in the existing FP16 pool.
+inline size_t basinkv_q4_row_bytes(int32_t heads, int32_t dim) noexcept {
+    return heads > 0 && dim > 0 && dim % 32 == 0
+        ? static_cast<size_t>(heads) * (dim / 32) * 18u : 0u;
+}
+
 struct BasinKvFootprint {
     size_t gpu_hot_kv_bytes  = 0;
     size_t gpu_index_bytes   = 0;

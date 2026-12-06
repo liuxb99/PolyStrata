@@ -119,6 +119,9 @@ void test_validate_and_alpha() {
 }
 
 void test_footprint() {
+    expect_true(basinkv_q4_row_bytes(2, 256) == 288, "Q4 row geometry");
+    expect_true(basinkv_q4_row_bytes(2, 255) == 0, "Q4 rejects unaligned dimensions");
+    expect_true(basinkv_q4_row_bytes(2, 256) * 2048 * 20 == 11796480, "Q4 hot slab target 11.25 MiB");
     BasinKvConfig q_cfg;
     q_cfg.n_layers = 10;
     q_cfg.n_head_q = 16;
