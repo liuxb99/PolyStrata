@@ -1580,7 +1580,7 @@ __device__ __forceinline__ float packed_kv_value(const block_q4_0* p, size_t i) 
 template <int N, bool Q8 = false>
 __device__ __forceinline__ void attn_scores(const float* __restrict__ q, const half* __restrict__ k,
                                             const int8_t* __restrict__ kcodes, const uint16_t* __restrict__ kscales,
-                                            float* __restrict__ score, int n_keys, int dim, float scale) {
+                                            float* __restrict__ score, int n_keys, int dim, float scale, const block_q4_0* packed = nullptr) {
     static_assert(SCORE_VALUES == 4, "a step is four halves of the key in one read and a float4 of a query");
     const int lane = threadIdx.x % WARP;
     const float* qi[N];
@@ -1595,9 +1595,9 @@ __device__ __forceinline__ void attn_scores(const float* __restrict__ q, const h
         if constexpr (Q8) {
             // kcodes/kscales point at the row's (group's) first code and scale: a 32-value block holds one scale,
             // so the step's block is (SCORE_VALUES * lane) / 32, one scale per 8 lanes of the warp.
-            const float sc = __half2float(__ushort_as_half(kscales[d / 32]));
+            const float sc = packed ? 0.f : __half2float(__ushort_as_half(kscales[d / 32]));
 #pragma unroll
-            for (int j = 0; j < SCORE_VALUES; ++j) x[j] = (float) kcodes[d + j] * sc;
+            for (int j = 0; j < SCORE_VALUES; ++j) x[j] = packed ? packed_kv_value(packed, d + j) : (float) kcodes[d + j] * sc;
         } else {
             const unsigned long long bits = *reinterpret_cast<const unsigned long long*>(k + d);
 #pragma unroll
@@ -1624,10 +1624,10 @@ __device__ __forceinline__ void attn_scores(const float* __restrict__ q, const h
 template <int N, bool Q8 = false>
 __device__ __forceinline__ void attn_scores_by(int n, const float* __restrict__ q, const half* __restrict__ k,
                                                const int8_t* __restrict__ kcodes, const uint16_t* __restrict__ kscales,
-                                               float* __restrict__ score, int n_keys, int dim, float scale) {
+                                               float* __restrict__ score, int n_keys, int dim, float scale, const block_q4_0* packed = nullptr) {
     for (; n >= N; n -= N, q += size_t(N) * dim, score += size_t(N) * n_keys)
-        attn_scores<N, Q8>(q, k, kcodes, kscales, score, n_keys, dim, scale);
-    if constexpr (N > 1) attn_scores_by<N / 2, Q8>(n, q, k, kcodes, kscales, score, n_keys, dim, scale);
+        attn_scores<N, Q8>(q, k, kcodes, kscales, score, n_keys, dim, scale, packed);
+    if constexpr (N > 1) attn_scores_by<N / 2, Q8>(n, q, k, kcodes, kscales, score, n_keys, dim, scale, packed);
 }
 
 // score[token][head][i] = scale * (q[token][head] . the key of the head's group in the i-th row of the launch's
@@ -1642,7 +1642,7 @@ __global__ void attn_score_kernel(const float* __restrict__ q, const half* __res
                                   long long pos, int first, int tokens, float scale, int window, int ring,
                                   long long last, const long long* __restrict__ at,
                                   const int8_t* __restrict__ kcodes = nullptr,
-                                  const uint16_t* __restrict__ kscales = nullptr, size_t rs = 0) {
+                                  const uint16_t* __restrict__ kscales = nullptr, size_t rs = 0, const block_q4_0* packed = nullptr) {
     const int unit = blockIdx.x * (blockDim.x / WARP) + threadIdx.x / WARP;   // a row and a group
     const int key = unit / kv_heads, g = unit % kv_heads, per = n_head / kv_heads;
     last = attn_last((at ? *at : pos) + first, tokens, last);
@@ -1652,13 +1652,13 @@ __global__ void attn_score_kernel(const float* __restrict__ q, const half* __res
     // the row's key of this group: the codes rs a row (Kvq8::rs), the scales a 32-value block
     const size_t base = (size_t(row) * kv_heads + g) * dim;
     const size_t qbase = size_t(row) * (rs ? rs : size_t(kv_heads) * dim) + size_t(g) * dim;
-    const half* k = kcache + base;
-    const int8_t* kc = kcodes + qbase;
-    const uint16_t* ks = kscales + qbase / 32;
+    const half* k = kcache ? kcache + base : nullptr;
+    const int8_t* kc = kcodes ? kcodes + qbase : nullptr;
+    const uint16_t* ks = kscales ? kscales + qbase / 32 : nullptr;
     q += (size_t(first) * n_head + g * per) * dim;   // the group's heads of the launch's first token
     score += size_t(g) * per * n_keys + key;         // and their scores of the row
     for (int t = 0; t < tokens; ++t, q += size_t(n_head) * dim, score += size_t(n_head) * n_keys)
-        attn_scores_by<SCORE_QUERIES, Q8>(per, q, k, kc, ks, score, n_keys, dim, scale);
+        attn_scores_by<SCORE_QUERIES, Q8>(per, q, k, kc, ks, score, n_keys, dim, scale, packed ? packed + qbase / 32 : nullptr);
 }
 
 // The sums of N scores a lane holds parts of, added over the warp in the tree attn_scores() adds one score in: at
@@ -4417,7 +4417,7 @@ void attend(const float* q, const uint16_t* kcache, const uint16_t* vcache, int6
         } else if (kq)
             attn_score_kernel<true><<<grid(size_t(keys) * kv_heads, SCORE_WARPS), threads, 0, cs(stream)>>>(
                 q, (const half*) kcache, score, keys, dim, n_head, kv_heads, (long long) pos, first, c, scale,
-                window, ring, last, at, kq8.codes, kq8.scales, kq8.rs);
+                window, ring, last, at, kq8.codes, kq8.scales, kq8.rs, kq8.packed_q4);
         else
             attn_score_kernel<false><<<grid(size_t(keys) * kv_heads, SCORE_WARPS), threads, 0, cs(stream)>>>(
                 q, (const half*) kcache, score, keys, dim, n_head, kv_heads, (long long) pos, first, c, scale,
