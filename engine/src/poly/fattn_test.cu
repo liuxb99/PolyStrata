@@ -314,13 +314,56 @@ int decode_main() {
     return bad ? 1 : 0;
 }
 
+int native_q4_prefill() {
+    std::mt19937 rng(42);
+    const int rows=8192, n=64;
+    Cache K=make(rng,rows), V=make(rng,rows);
+    auto pack=[](Cache& c) {
+        std::vector<block_q4_0> p(c.scales.size());
+        for(size_t i=0;i<p.size();++i) {
+            p[i].d=c.scales[i];
+            for(int j=0;j<16;++j) {
+                auto& a=c.codes[i*32+j]; auto& b=c.codes[i*32+j+16];
+                a=int8_t(std::clamp(int(a),-8,7)); b=int8_t(std::clamp(int(b),-8,7));
+                p[i].qs[j]=uint8_t((a+8)|((b+8)<<4));
+            }
+        }
+        return p;
+    };
+    auto pk=pack(K),pv=pack(V);
+    auto dk=upload(pk),dv=upload(pv);
+    auto kc=upload(K.codes),vc=upload(V.codes);
+    auto ks=upload(K.scales),vs=upload(V.scales);
+    Kvq8 a{kc,ks},b{vc,vs},x{},y{}; x.packed_q4=dk;y.packed_q4=dv;
+    std::vector<float> q(size_t(n)*kHeads*kDim);
+    for(auto& z:q) z=draw(rng);
+    auto dq=upload(q); float *scratch=nullptr,*out=nullptr;
+    if(cudaMalloc(&scratch,kScore*4)!=cudaSuccess || cudaMalloc(&out,q.size()*4)!=cudaSuccess) return 1;
+    int bad=0;
+    for(int pos:{0,37,4095,8000}) {
+        for(size_t room:{kScore,size_t(1)<<20}) {
+            bool ok=fattn_q8(dq,a,b,pos,n,out,kDim,kHeads,kKvHeads,1.f/16,scratch,room,nullptr);
+            if(!ok || cudaDeviceSynchronize()!=cudaSuccess) return 1;
+            auto ref=download(out,q.size());
+            ok=fattn_q8(dq,x,y,pos,n,out,kDim,kHeads,kKvHeads,1.f/16,scratch,room,nullptr);
+            if(!ok || cudaDeviceSynchronize()!=cudaSuccess) return 1;
+            auto got=download(out,q.size());
+            bool pass=std::memcmp(ref.data(),got.data(),q.size()*4)==0 && std::all_of(got.begin(),got.end(),[](float f){return std::isfinite(f);});
+            std::printf("%s native Q4 prefill pos=%d scratch=%zu group=%d\n",pass?"PASS":"FAIL",pos,room,kHeads/kKvHeads);
+            bad+=!pass;
+        }
+    }
+    for(void* p:std::vector<void*>{dk,dv,kc,vc,ks,vs,dq,scratch,out}) cudaFree(p);
+    return bad?1:0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
-    bool decode = false;
+    bool decode = false, native = false;
     for (int i = 1; i < argc; ++i) {
         const std::string arg(argv[i]);
-        if (arg == "dec") decode = true;
+        if (arg == "native") native = true; else if (arg == "dec") decode = true;
         else if (arg == "gqa16") kHeads = 32;
         else {
             std::fprintf(stderr, "usage: poly_fattn_test [dec] [gqa16]\n");
@@ -339,6 +382,7 @@ int main(int argc, char** argv) {
         std::printf("FAIL: unsupported shape or insufficient scratch accepted\n");
         return 1;
     }
+    if (native) return native_q4_prefill();
     if (decode) {
         if (!fdec_fits(kDim, kHeads, kKvHeads, 172032, kScore)) {
             std::printf("no decode kernel for this card\n");

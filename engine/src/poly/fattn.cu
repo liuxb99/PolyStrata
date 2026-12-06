@@ -145,7 +145,7 @@ void ck(const char* what) {
 // the kernel reads whole steps of keys, and the causal mask removes the zero rows' weights, but a NaN would get
 // through it
 __global__ void dequant_kernel(const int8_t* __restrict__ codes, const uint16_t* __restrict__ scales,
-                               const half* __restrict__ f16, half* __restrict__ out, int width, long long row,
+                               const block_q4_0* packed, const half* __restrict__ f16, half* __restrict__ out, int width, long long row,
                                int valid, size_t rs) {
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= width) return;
@@ -153,7 +153,12 @@ __global__ void dequant_kernel(const int8_t* __restrict__ codes, const uint16_t*
     half x = __float2half(0.0f);
     if (r < valid) {
         const size_t at = size_t(row + r) * rs;   // rs: a row's values in the cache (Kvq8::rs), a multiple of 32
-        x = f16 ? f16[at + i]
+        if (packed) {
+            const auto& b = packed[(at + i) / 32];
+            const int j = i & 31;
+            const int c = ((b.qs[j & 15] >> (j < 16 ? 0 : 4)) & 15) - 8;
+            x = __float2half(float(c) * __half2float(__ushort_as_half(b.d)));
+        } else x = f16 ? f16[at + i]
                 : __float2half((float) codes[at + i] * __half2float(__ushort_as_half(scales[at / 32 + i / 32])));
     }
     out[size_t(r) * width + i] = x;
@@ -225,9 +230,9 @@ bool run(const float* q, Kvq8 kq8, Kvq8 vq8, const half* keys, const half* vals,
         if (keys && !last) {
             kb = keys, vb = vals;
         } else {
-            dequant_kernel<<<dim3(grid(width, 256), nk), 256, 0, s>>>(kq8.codes, kq8.scales, keys, kw, width, k0,
+            dequant_kernel<<<dim3(grid(width, 256), nk), 256, 0, s>>>(kq8.codes, kq8.scales, kq8.packed_q4, keys, kw, width, k0,
                                                                       (int) m, kq8.rs ? kq8.rs : size_t(width));
-            dequant_kernel<<<dim3(grid(width, 256), nk), 256, 0, s>>>(vq8.codes, vq8.scales, vals, vw, width, k0,
+            dequant_kernel<<<dim3(grid(width, 256), nk), 256, 0, s>>>(vq8.codes, vq8.scales, vq8.packed_q4, vals, vw, width, k0,
                                                                       (int) m, vq8.rs ? vq8.rs : size_t(width));
         }
         if (last) kv_max_kernel<kCols1><<<grid(tiles, 128), 128, 0, s>>>(kv_max, tiles, n, delta, nk, S.nbatch_fa);
@@ -608,7 +613,7 @@ bool fattn_fits(int dim, int n_head, int kv_heads, int rows, size_t scratch_floa
 
 bool fattn_q8(const float* q, Kvq8 kq8, Kvq8 vq8, int64_t pos, int n, float* out, int dim, int n_head, int kv_heads,
               float scale, float* scratch, size_t scratch_floats, void* stream) {
-    return kq8.codes && vq8.codes &&
+    return ((kq8.codes && vq8.codes) || (kq8.packed_q4 && vq8.packed_q4)) &&
            (n_head == 16 * kv_heads
                 ? run<16>(q, kq8, vq8, nullptr, nullptr, pos, n, out, dim, n_head, kv_heads, scale, scratch,
                           scratch_floats, stream)
