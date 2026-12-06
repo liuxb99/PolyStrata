@@ -314,7 +314,7 @@ int decode_main() {
     return bad ? 1 : 0;
 }
 
-int native_q4_prefill(bool decode, bool generic, bool batch) {
+int native_q4_prefill(bool decode, bool generic, bool batch, bool ring_test) {
     std::mt19937 rng(42);
     const int rows=8192, n=decode?4:64;
     Cache K=make(rng,rows), V=make(rng,rows);
@@ -341,12 +341,12 @@ int native_q4_prefill(bool decode, bool generic, bool batch) {
     if(cudaMalloc(&scratch,kScore*4)!=cudaSuccess || cudaMalloc(&out,q.size()*4)!=cudaSuccess) return 1;
     cublasHandle_t bh=nullptr; float* aw=nullptr; uint16_t *kw=nullptr,*vw=nullptr; const size_t wh=256*kKvHeads*kDim; if(batch && (cublasCreate(&bh)!=CUBLAS_STATUS_SUCCESS || cudaMalloc(&aw, (q.size()*2+4096)*4)!=cudaSuccess || cudaMalloc(&kw,wh*2)!=cudaSuccess || cudaMalloc(&vw,wh*2)!=cudaSuccess)) return 1;
     int bad=0;
-    for(int pos:{0,37,4095,8000}) {
+    for(int pos : (ring_test ? std::vector<int>{253,255,256,511,4095,8000} : std::vector<int>{0,37,4095,8000})) {
         for(size_t room:{kScore,size_t(1)<<20}) {
-            bool ok=batch ? (attend_batch(bh,dq,nullptr,nullptr,pos,n,scratch,room,aw,out,kDim,kHeads,kKvHeads,1.f/16,nullptr,0,0,false,a,b,kw,vw,wh),true) : generic ? (attend(dq,nullptr,nullptr,pos,n,scratch,n,out,kDim,kHeads,kKvHeads,1.f/16,nullptr,0,0,false,nullptr,0,room,a,b),true) : decode ? fdec_q8(dq,a,b,pos,n,nullptr,0,out,kDim,kHeads,kKvHeads,1.f/16,scratch,room,nullptr) : fattn_q8(dq,a,b,pos,n,out,kDim,kHeads,kKvHeads,1.f/16,scratch,room,nullptr);
+            bool ok=batch ? (attend_batch(bh,dq,nullptr,nullptr,pos,n,scratch,room,aw,out,kDim,kHeads,kKvHeads,1.f/16,nullptr,0,0,false,a,b,kw,vw,wh),true) : generic ? (attend(dq,nullptr,nullptr,pos,n,scratch,n,out,kDim,kHeads,kKvHeads,1.f/16,nullptr,ring_test ? 253 : 0,ring_test ? 256 : 0,false,nullptr,0,room,a,b),true) : decode ? fdec_q8(dq,a,b,pos,n,nullptr,0,out,kDim,kHeads,kKvHeads,1.f/16,scratch,room,nullptr) : fattn_q8(dq,a,b,pos,n,out,kDim,kHeads,kKvHeads,1.f/16,scratch,room,nullptr);
             if(!ok || cudaDeviceSynchronize()!=cudaSuccess) return 1;
             auto ref=download(out,q.size());
-            ok=batch ? (attend_batch(bh,dq,nullptr,nullptr,pos,n,scratch,room,aw,out,kDim,kHeads,kKvHeads,1.f/16,nullptr,0,0,false,x,y,kw,vw,wh),true) : generic ? (attend(dq,nullptr,nullptr,pos,n,scratch,n,out,kDim,kHeads,kKvHeads,1.f/16,nullptr,0,0,false,nullptr,0,room,x,y),true) : decode ? fdec_q8(dq,x,y,pos,n,nullptr,0,out,kDim,kHeads,kKvHeads,1.f/16,scratch,room,nullptr) : fattn_q8(dq,x,y,pos,n,out,kDim,kHeads,kKvHeads,1.f/16,scratch,room,nullptr);
+            ok=batch ? (attend_batch(bh,dq,nullptr,nullptr,pos,n,scratch,room,aw,out,kDim,kHeads,kKvHeads,1.f/16,nullptr,0,0,false,x,y,kw,vw,wh),true) : generic ? (attend(dq,nullptr,nullptr,pos,n,scratch,n,out,kDim,kHeads,kKvHeads,1.f/16,nullptr,ring_test ? 253 : 0,ring_test ? 256 : 0,false,nullptr,0,room,x,y),true) : decode ? fdec_q8(dq,x,y,pos,n,nullptr,0,out,kDim,kHeads,kKvHeads,1.f/16,scratch,room,nullptr) : fattn_q8(dq,x,y,pos,n,out,kDim,kHeads,kKvHeads,1.f/16,scratch,room,nullptr);
             if(!ok || cudaDeviceSynchronize()!=cudaSuccess) return 1;
             auto got=download(out,q.size());
             bool pass=std::memcmp(ref.data(),got.data(),q.size()*4)==0 && std::all_of(got.begin(),got.end(),[](float f){return std::isfinite(f);});
@@ -361,10 +361,10 @@ int native_q4_prefill(bool decode, bool generic, bool batch) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    bool decode = false, native = false, generic = false, batch = false;
+    bool decode = false, native = false, generic = false, batch = false, ring_test = false;
     for (int i = 1; i < argc; ++i) {
         const std::string arg(argv[i]);
-        if (arg == "batch") { batch=true; native=true; } else if (arg == "generic") { generic=true; native=true; decode=true; } else if (arg == "native") native = true; else if (arg == "dec") decode = true;
+        if (arg == "ring") { ring_test=true; generic=true; native=true; decode=true; } else if (arg == "batch") { batch=true; native=true; } else if (arg == "generic") { generic=true; native=true; decode=true; } else if (arg == "native") native = true; else if (arg == "dec") decode = true;
         else if (arg == "gqa16") kHeads = 32; else if (arg == "gqa2") kHeads = 4;
         else {
             std::fprintf(stderr, "usage: poly_fattn_test [dec] [gqa16]\n");
@@ -383,7 +383,7 @@ int main(int argc, char** argv) {
         std::printf("FAIL: unsupported shape or insufficient scratch accepted\n");
         return 1;
     }
-    if (native) return native_q4_prefill(decode,generic,batch);
+    if (native) return native_q4_prefill(decode,generic,batch,ring_test);
     if (decode) {
         if (!fdec_fits(kDim, kHeads, kKvHeads, 172032, kScore)) {
             std::printf("no decode kernel for this card\n");
