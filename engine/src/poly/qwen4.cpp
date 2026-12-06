@@ -820,10 +820,17 @@ void Qwen4::alloc_caches() {
             if (opt_.kv_format == KvFmt::kQ4_0) {
                 S.k_q4 = (block_q4_0*) dmalloc(srows * q4_row, "KV ping-pong k_q4");
                 S.v_q4 = (block_q4_0*) dmalloc(srows * q4_row, "KV ping-pong v_q4");
+                bool native_stage = false;
+#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP) && !defined(STRATA_USE_HIP)
+                const char* env = std::getenv("STRATA_QWEN4_NATIVE_Q4");
+                native_stage = env && env[0] == '1';
+#endif
+                if (!native_stage) {
                 S.k_codes = (int8_t*) dmalloc(srows * codes_row, "KV ping-pong k_codes");
                 S.k_scales = (uint16_t*) dmalloc(srows * scales_row, "KV ping-pong k_scales");
                 S.v_codes = (int8_t*) dmalloc(srows * codes_row, "KV ping-pong v_codes");
                 S.v_scales = (uint16_t*) dmalloc(srows * scales_row, "KV ping-pong v_scales");
+                }
             } else if (opt_.kv_format == KvFmt::kQ8_0) {
                 S.k_codes = (int8_t*) dmalloc(srows * codes_row, "KV ping-pong k_codes");
                 S.k_scales = (uint16_t*) dmalloc(srows * scales_row, "KV ping-pong k_scales");
@@ -2001,7 +2008,7 @@ void Qwen4::attn_stream_dense(CacheSlot& B, int slot_idx, int64_t pos, int n, co
         ck(cudaStreamWaitEvent(cs(st_), (cudaEvent_t) kv_ev_[buf], 0), "wait kv stage");
         const KvStage& S = kv_stage_[buf];
         bool native_q4 = false;
-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP)
+#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP) && !defined(STRATA_USE_HIP)
         const char* env = std::getenv("STRATA_QWEN4_NATIVE_Q4");
         native_q4 = opt_.kv_format == KvFmt::kQ4_0 && env && env[0] == '1';
 #endif
@@ -2068,7 +2075,7 @@ void Qwen4::attn_stream_qsa(Block& B, CacheSlot& CS, int, int64_t pos, int n, co
         ck(cudaStreamSynchronize(cs(st_)), "qsa stream gather sync");
         KvStage& S = kv_stage_[0];
         bool native_q4 = false;
-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP)
+#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP) && !defined(STRATA_USE_HIP)
         const char* env = std::getenv("STRATA_QWEN4_NATIVE_Q4");
         native_q4 = opt_.kv_format == KvFmt::kQ4_0 && env && env[0] == '1';
 #endif
@@ -2394,7 +2401,7 @@ void Qwen4::attn(Block& B, CacheSlot& S, int il, int64_t pos, int n) {
     const uint16_t* vc = q8 ? nullptr : S.vals;
 
         Kvq8 sparse_k = kq8, sparse_v = vq8;
-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP)
+#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP) && !defined(STRATA_USE_HIP)
         const char* native_q4 = std::getenv("STRATA_QWEN4_NATIVE_Q4");
         if (opt_.kv_format == KvFmt::kQ4_0 && native_q4 && native_q4[0] == '1') {
             sparse_k = {}; sparse_v = {};
@@ -2543,7 +2550,7 @@ void Qwen4::attn_rows(Block& B, CacheSlot& S, int, int n) {
             block_q4_0* vb = (block_q4_0*) seq_buf(r.seq, S.v_q4);
             store_q4_at(k_ + (size_t) i * kv, kb, (int) kv, ai, m, 0, st_);
             store_q4_at(v_ + (size_t) i * kv, vb, (int) kv, ai, m, 0, st_);
-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP)
+#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP) && !defined(STRATA_USE_HIP)
             const char* native_q4 = std::getenv("STRATA_QWEN4_NATIVE_Q4");
             if (native_q4 && native_q4[0] == '1') {
                 kq = {}; vq = {};
