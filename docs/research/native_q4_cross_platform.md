@@ -18,3 +18,32 @@ Acceptance matrix: allocation, prefill, decode, MTP, DFlash2, vision, prompt/con
 
 ## Scope correction (owner decision)
 Only the installed Qwen4-35B-A3B abliterated UD-IQ4_XS model is in scope. The earlier all-family expansion is superseded. Do not modify other model families. Complete all applicable Qwen4 KV paths on CUDA, then Metal. Shared interfaces must preserve other families' behavior. DFlash2 and BasinKV are compatibility gates, not claims of existing support.
+
+## 2026-12-06 storage-unit decision (basin_pack_q4 byte-parity PASSED on GPU)
+
+Implementation: `engine/src/poly/basinkv_q4_storage.cuh` (CUDA).
+
+- Storage unit = the canonical 18-byte `block_q4_0` (`static_assert sizeof==18`), NOT a
+  second format: `BasinQ4Block = strata::poly::block_q4_0`
+  (`include/strata/poly/kernels.hpp:167`); the sibling QSA contract
+  (`include/strata/kernels/kv_q4.hpp:24`) has the identical layout. A Metal backend
+  must satisfy both: `d` fp16 written first, `qs[16]`, element j in the low nibble of
+  `qs[j % 16]` and element j+16 in the high nibble, value = `(code - 8) * d`.
+- Quantization rule must be byte-identical to `store_q4_kernel`:
+  1. block max chosen by |v|, ties going to the greater (positive) value `mval`;
+  2. `d = mval / -8` (scale keeps the sign);
+  3. `code = __float2int_rz(x / d + 8.5f)` clamped to [0, 15].
+  The first takeover draft tracked the first-encountered |max|, which flips the scale
+  sign when a block contains both +max and -max; that byte difference would split the
+  format into two incompatible variants, so it is now pinned by Test 0.
+- Geometry (Qwen4-35B-A3B): one 256-dim head row = 8 blocks = 144 B; K+V of 2 KV heads
+  per token = 576 B vs 1024 B in raw FP16 (~2.8x).
+- Verification: `poly_basinkv_test.exe` Test 0 compares `basin_pack_q4` output against
+  `store_q4` output byte-for-byte on GPU for six data sets (integers, +max-then-max and
+  -max-then-plus ties, lone negative max, fixed-seed random, all-zero), plus exact
+  integer roundtrip through `basin_q4_at`; all 9 tests PASSED on RTX 4060 Laptop
+  (CC 8.9, CUDA 13.3). Evidence: `evidence/q4/basinkv-parity-run2.log`.
+- Still open: BasinKV hot slab / cold tier allocation and the attention read path are
+  not yet wired to this storage unit — with `--kv-bits 4` the BasinKV hot slab is still
+  the 40 MiB FP16 slab. R01–R15 wiring must be proven with real VRAM numbers. The
+  Metal side must implement the same rule and run the same test vectors.

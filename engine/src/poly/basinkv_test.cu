@@ -1,6 +1,7 @@
 // src/poly/basinkv_test.cu - Comprehensive GPU unit tests for BasinKV (CUDA & HIP).
 // Exits with code 77 (CTest SKIP) when no GPU is available.
 #include "basinkv.hpp"
+#include "basinkv_q4_storage.cuh"
 #include "strata/poly/kernels.hpp"
 
 #include <cuda_fp16.h>
@@ -990,6 +991,77 @@ void test_cap_override_exceeds_transfer_cap() {
     }
 }
 
+__global__ void test_q4_read(const BasinQ4Block* p, float* out, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) out[i] = basin_q4_at(p, i);
+}
+
+// Byte-for-byte parity of basin_pack_q4 against the canonical dense Q4_0
+// writer store_q4().  Cases include +-max ties in both orders: that is where
+// a first-hit max tracker diverges from the canonical scale-sign rule.
+void test_packed_q4_storage() {
+    std::printf("Test 0: basin_pack_q4 byte-for-byte parity vs canonical store_q4 (+-max ties, edges, random)...\n");
+    const size_t nb = 4, n = nb * 32, bytes = nb * sizeof(BasinQ4Block);
+    auto check_case = [&](const std::vector<float>& x, const char* tag) {
+        float* in = nullptr;
+        BasinQ4Block *basin = nullptr, *canon = nullptr;
+        check_cuda(cudaMalloc(&in, n * sizeof(float)), "q4 input");
+        check_cuda(cudaMalloc(&basin, bytes), "q4 basin pack");
+        check_cuda(cudaMalloc(&canon, bytes), "q4 canonical pack");
+        check_cuda(cudaMemcpy(in, x.data(), n * sizeof(float), cudaMemcpyHostToDevice), "q4 upload");
+        basin_pack_q4<<<1, 32>>>(in, basin, nb);
+        store_q4(in, canon, (int) n, 0, 1, nullptr);
+        check_cuda(cudaGetLastError(), "q4 launch");
+        std::vector<uint8_t> hb(bytes), hc(bytes);
+        check_cuda(cudaMemcpy(hb.data(), basin, bytes, cudaMemcpyDeviceToHost), "q4 read basin");
+        check_cuda(cudaMemcpy(hc.data(), canon, bytes, cudaMemcpyDeviceToHost), "q4 read canonical");
+        expect_true(hb == hc, tag);
+        cudaFree(in); cudaFree(basin); cudaFree(canon);
+    };
+
+    std::vector<float> x(n);
+    for (size_t i = 0; i < n; ++i) x[i] = float(i % 16) - 8.f;
+    check_case(x, "packed Q4 byte parity vs store_q4 (integers)");
+
+    // exact roundtrip of the integer set through the direct reader
+    {
+        float* in = nullptr;
+        float* out = nullptr;
+        BasinQ4Block* packed = nullptr;
+        check_cuda(cudaMalloc(&in, n * sizeof(float)), "q4 rt input");
+        check_cuda(cudaMalloc(&out, n * sizeof(float)), "q4 rt output");
+        check_cuda(cudaMalloc(&packed, bytes), "q4 rt packed");
+        check_cuda(cudaMemcpy(in, x.data(), n * sizeof(float), cudaMemcpyHostToDevice), "q4 rt upload");
+        basin_pack_q4<<<1, 32>>>(in, packed, nb);
+        test_q4_read<<<2, 256>>>(packed, out, (int) n);
+        check_cuda(cudaGetLastError(), "q4 rt launch");
+        std::vector<float> y(n);
+        check_cuda(cudaMemcpy(y.data(), out, n * sizeof(float), cudaMemcpyDeviceToHost), "q4 rt read");
+        expect_true(x == y, "packed Q4 exact integer roundtrip");
+        cudaFree(in); cudaFree(out); cudaFree(packed);
+    }
+
+    // +-max ties in both orders, and a lone negative max (scale sign)
+    x = std::vector<float>(n, 0.f);
+    x[0] = 8.f; x[16] = -8.f;
+    check_case(x, "packed Q4 byte parity vs store_q4 (+max tie first)");
+    x[0] = -8.f; x[16] = 8.f;
+    check_case(x, "packed Q4 byte parity vs store_q4 (-max tie first)");
+    x[0] = -5.5f; x[16] = 0.f;
+    check_case(x, "packed Q4 byte parity vs store_q4 (lone negative max)");
+
+    // random floats (fixed seed) and the all-zero block
+    std::mt19937 rng(20261206u);
+    std::uniform_real_distribution<float> dist(-4.f, 4.f);
+    for (size_t i = 0; i < n; ++i) x[i] = dist(rng);
+    check_case(x, "packed Q4 byte parity vs store_q4 (random)");
+    x = std::vector<float>(n, 0.f);
+    check_case(x, "packed Q4 byte parity vs store_q4 (all zeros)");
+
+    // one 256-dim KV head row is 8 blocks = 144 B; K+V of 2 heads is 576 B, vs 1024 B in raw FP16.
+    expect_true(8 * sizeof(BasinQ4Block) == 144 && 2 * 2 * 8 * sizeof(BasinQ4Block) == 576,
+                 "basin Q4 row bytes: 144 B per 256-dim head, 576 B per 2-head K+V cell");
+}
 }  // namespace
 
 int main() {
@@ -1002,6 +1074,7 @@ int main() {
     check_cuda(cudaGetDeviceProperties(&prop, 0), "getDeviceProperties");
     std::printf("poly_basinkv_test: running on GPU 0 (%s, CC %d.%d)\n", prop.name, prop.major, prop.minor);
 
+    test_packed_q4_storage();
     test_quest_index_and_scoring();
     test_sphere_index_and_scoring();
     test_topk_successor_eviction();
