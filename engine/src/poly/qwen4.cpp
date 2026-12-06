@@ -3185,6 +3185,12 @@ void Qwen4::sync_hot_ring(int64_t pos) {
                 const int p0 = (int) (r % ring);
                 const int m = (int) std::min<int64_t>(pos - r, ring - p0);
                 const int chunk = std::min(m, q4_stage_srows_);
+                if (B.k_q4 && B.v_q4) {
+                    ck(cudaMemcpy(B.k_q4 + (size_t) p0 * nb, (const uint8_t*) B.h_k_q4 + (size_t) r * q4_row,
+                                  (size_t) chunk * q4_row, cudaMemcpyHostToDevice), "restore packed ring K");
+                    ck(cudaMemcpy(B.v_q4 + (size_t) p0 * nb, (const uint8_t*) B.h_v_q4 + (size_t) r * q4_row,
+                                  (size_t) chunk * q4_row, cudaMemcpyHostToDevice), "restore packed ring V");
+                }
                 ck(cudaMemcpy(q4_stage_k_, (const uint8_t*) B.h_k_q4 + (size_t) r * q4_row,
                               (size_t) chunk * q4_row, cudaMemcpyHostToDevice), "sync_hot_ring k_q4");
                 ck(cudaMemcpy(q4_stage_v_, (const uint8_t*) B.h_v_q4 + (size_t) r * q4_row,
