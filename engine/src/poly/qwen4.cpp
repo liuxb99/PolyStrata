@@ -2357,6 +2357,14 @@ void Qwen4::attn(Block& B, CacheSlot& S, int il, int64_t pos, int n) {
     const uint16_t* vc = q8 ? nullptr : S.vals;
 
     if (use_qsa) {
+        Kvq8 sparse_k = kq8, sparse_v = vq8;
+#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP)
+        const char* native_q4 = std::getenv("STRATA_QWEN4_NATIVE_Q4");
+        if (opt_.kv_format == KvFmt::kQ4_0 && native_q4 && native_q4[0] == '1') {
+            sparse_k = {}; sparse_v = {};
+            sparse_k.packed_q4 = S.k_q4; sparse_v.packed_q4 = S.v_q4;
+        }
+#endif
         head_norm_rope(idx_qraw_, idx_dim_, fp(B.idx_q_norm), idx_q_, idx_dim_, idx_heads_, n_rot_, theta_scale_,
                        first, n, rms_eps_, st_, nullptr, axes, sections_, at ? at + 1 : nullptr);
         const int top_blocks = qsa_top_blocks(B.idx_block);
@@ -2370,7 +2378,7 @@ void Qwen4::attn(Block& B, CacheSlot& S, int il, int64_t pos, int n) {
                          idx_heads_, idx_dim_, B.idx_block, pos + off, m, st_, at);
             q4_qsa_topk(score_, max_blocks, qsa_sel_ids_, qsa_sel_cap_, qsa_sel_count_,
                         top_blocks, B.idx_block, pos + off, m, st_, at);
-            q4_qsa_attend(q_ + (size_t) off * hq, kc, vc, kq8, vq8, qsa_sel_ids_, qsa_sel_cap_, qsa_sel_count_,
+            q4_qsa_attend(q_ + (size_t) off * hq, kc, vc, sparse_k, sparse_v, qsa_sel_ids_, qsa_sel_cap_, qsa_sel_count_,
                           att_ + (size_t) off * hq, score_, score_floats_, head_dim_, n_head_, n_kv_, m,
                           attn_scale_, 0, st_);
         }
