@@ -494,6 +494,53 @@ void test_qsa_g8_bits(std::mt19937& rng) {
     std::printf("PASS qsa_g8_bits (eight heads a KV head: %d outputs, the general kernel's bits)\n", checked);
 }
 
+void test_qsa_native_q4(std::mt19937& rng) {
+    const int cells=128, cap=129, nk=2, nh=16;
+    for (int dim : {128,256}) for (int rows : {1,8,40}) {
+        const int width=nk*dim, nb=cells*width/32;
+        std::vector<block_q4_0> k(nb),v(nb);
+        std::vector<int8_t> kc(nb*32),vc(nb*32);
+        std::vector<uint16_t> ks(nb),vs(nb);
+        for(int i=0;i<nb;++i) {
+            for(int t=0;t<2;++t) {
+                auto& b=t?v[i]:k[i]; auto& c=t?vc:kc; auto& s=t?vs:ks;
+                __half h=__float2half(0.01f+float(rng()%100)*0.001f);
+                std::memcpy(&b.d,&h,2); s[i]=b.d;
+                for(int j=0;j<16;++j) { b.qs[j]=uint8_t(rng()); c[i*32+j]=int(b.qs[j]&15)-8; c[i*32+j+16]=int(b.qs[j]>>4)-8; }
+            }
+        }
+        auto q=rand_vec(size_t(rows)*nh*dim,rng,0.5f);
+        std::vector<int32_t> ids(rows*cap),cnt(rows,cap);
+        for(auto& x:ids) x=rng()%cells;
+        auto upload=[](const auto& a) {
+            using T=typename std::decay_t<decltype(a)>::value_type;
+            T* p=nullptr; ck(cudaMalloc(&p,a.size()*sizeof(T)),"alloc");
+            ck(cudaMemcpy(p,a.data(),a.size()*sizeof(T),cudaMemcpyHostToDevice),"upload"); return p;
+        };
+        auto dk=upload(k),dv=upload(v); auto dc=upload(kc),dd=upload(vc);
+        auto ds=upload(ks),dt=upload(vs); auto dq=upload(q);
+        auto di=upload(ids),dn=upload(cnt);
+        float *out=nullptr,*part=nullptr;
+        size_t pn=size_t(rows)*nh*3*(dim+2);
+        ck(cudaMalloc(&out,q.size()*4),"out"); ck(cudaMalloc(&part,pn*4),"part");
+        std::vector<float> a(q.size()),b(q.size());
+        for(bool g8:{false,true}) {
+            q4_qsa_attend_g8(g8);
+            for(bool packed:{false,true}) {
+                Kvq8 x{},y{};
+                if(packed){x.packed_q4=dk;y.packed_q4=dv;} else {x.codes=dc;x.scales=ds;y.codes=dd;y.scales=dt;}
+                q4_qsa_attend(dq,nullptr,nullptr,x,y,di,cap,dn,out,part,pn,dim,nh,nk,rows,1.f/std::sqrt(float(dim)),0,nullptr);
+                ck(cudaDeviceSynchronize(),"native q4");
+                ck(cudaMemcpy((packed?b:a).data(),out,q.size()*4,cudaMemcpyDeviceToHost),"read");
+            }
+            for(size_t i=0;i<a.size();++i) if(!std::isfinite(a[i]) || std::memcmp(&a[i],&b[i],4)) {std::fprintf(stderr,"FAIL native Q4 dim=%d rows=%d index=%zu\n",dim,rows,i);std::exit(1);}
+        }
+        q4_qsa_attend_g8(true);
+        for(void* p:std::vector<void*>{dk,dv,dc,dd,ds,dt,dq,di,dn,out,part}) cudaFree(p);
+        std::printf("PASS native Q4 dim=%d rows=%d bitwise parity\n",dim,rows);
+    }
+}
+
 void test_gdn_sigmoid(std::mt19937& rng) {
     // Verify gdn_step_sigmoid uses sigmoid(z) rather than silu(z) by comparing against gdn_step * 1/z!
     const int dim = 128, n_head = 4, k_heads = 2, rows = 3;
@@ -1712,6 +1759,7 @@ int main() {
     test_ple_kernels(rng);
     test_qsa_kernels(rng);
     test_qsa_g8_bits(rng);
+    test_qsa_native_q4(rng);
     test_gdn_sigmoid(rng);
     test_gdn_decode_fused(rng, st);
 #if !defined(STRATA_GPU_METAL)

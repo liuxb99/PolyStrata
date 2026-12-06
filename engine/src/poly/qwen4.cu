@@ -713,11 +713,25 @@ q4_qsa_topk_kernel(const float* __restrict__ score, int score_stride,
     if (tid == 0) sel_count[qi] = top_blocks * idx_block + n_tail;
 }
 
-// Sparse GQA KV loaders (FP16 or Q8_0).
+// Packed Q4 uses the same scale and signed nibble as the legacy Q8 expansion.
+__device__ __forceinline__ float qwen4_packed_value(Kvq8 v, size_t row, int width, int d) {
+    const size_t stride = v.rs ? v.rs : (size_t) width;
+    const block_q4_0& b = v.packed_q4[row * (stride >> 5) + (d >> 5)];
+    const int j = d & 31;
+    const unsigned byte = b.qs[j & 15];
+    const int code = int((j < 16 ? byte : byte >> 4) & 15) - 8;
+    return float(code) * __half2float(__ushort_as_half(b.d));
+}
+// Sparse GQA KV loaders (FP16, Q8_0 or packed Q4_0).
 template <bool IS_Q8>
 __device__ __forceinline__ void load_k8(const uint16_t* keys, Kvq8 kq8, size_t row, int kvh, int n_kv,
                                         int dim, int d0, float* out8) {
     if constexpr (IS_Q8) {
+        if (kq8.packed_q4) {
+#pragma unroll
+            for (int j = 0; j < 8; ++j) out8[j] = qwen4_packed_value(kq8, row, n_kv * dim, kvh * dim + d0 + j);
+            return;
+        }
         const size_t cs = kq8.rs ? kq8.rs : (size_t) n_kv * dim;
         const size_t ss = cs >> 5;
         const int8_t* cp = kq8.codes + row * cs + (size_t) kvh * dim + d0;
@@ -743,6 +757,7 @@ template <bool IS_Q8>
 __device__ __forceinline__ float load_v1(const uint16_t* vals, Kvq8 vq8, size_t row, int kvh, int n_kv,
                                          int dim, int d) {
     if constexpr (IS_Q8) {
+        if (vq8.packed_q4) return qwen4_packed_value(vq8, row, n_kv * dim, kvh * dim + d);
         const size_t cs = vq8.rs ? vq8.rs : (size_t) n_kv * dim;
         const size_t ss = cs >> 5;
         const int8_t code = vq8.codes[row * cs + (size_t) kvh * dim + d];
@@ -2011,7 +2026,7 @@ void q4_qsa_attend(const float* q, const uint16_t* keys, const uint16_t* vals, K
     const int G = n_head / n_kv;
     if (dim <= 0 || dim > 256 || (dim % 32) != 0 || G < 1 || G > 16 || n_head % n_kv != 0)
         throw std::invalid_argument("q4_qsa_attend: unsupported head geometry");
-    const bool is_q8 = (kq8.codes != nullptr && vq8.codes != nullptr);
+    const bool is_q8 = (kq8.codes != nullptr && vq8.codes != nullptr) || (kq8.packed_q4 != nullptr && vq8.packed_q4 != nullptr);
     const int n_chunks = (sel_cap + kQsaChunk - 1) / kQsaChunk;
     const size_t acc_floats = (size_t) rows * n_head * n_chunks * dim;
     const size_t ml_floats = (size_t) rows * n_head * n_chunks;
