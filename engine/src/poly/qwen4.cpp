@@ -689,7 +689,12 @@ void Qwen4::alloc_caches() {
                 codes += 2 * width;
                 scales += 2 * width / 32;
             } else if (opt_.kv_format == KvFmt::kQ4_0) {
-                if (ring == 0) {
+                bool packed_ring = false;
+#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP) && !defined(STRATA_USE_HIP)
+                const char* env = std::getenv("STRATA_QWEN4_NATIVE_Q4");
+                packed_ring = ring > 0 && env && env[0] == '1';
+#endif
+                if (ring == 0 || packed_ring) {
                     S.k_q4 = (block_q4_0*) kv_alloc(q4_row, 1);
                     S.v_q4 = (block_q4_0*) kv_alloc(q4_row, 1);
                 }
