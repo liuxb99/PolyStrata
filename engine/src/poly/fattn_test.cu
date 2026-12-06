@@ -358,9 +358,42 @@ int native_q4_prefill(bool decode, bool generic, bool batch, bool ring_test) {
     return bad?1:0;
 }
 
+int test_store_ring() {
+    constexpr int ring = 256, rows = 4, nb = kWidth / 32;
+    std::mt19937 rng(71);
+    std::vector<float> x(rows * kWidth);
+    for (auto& v : x) v = draw(rng);
+    std::vector<block_q4_0> initial(ring * nb), expected, actual(ring * nb), linear(rows * nb);
+    std::memset(initial.data(), 0xA5, initial.size() * sizeof(block_q4_0));
+    auto* dx = upload(x);
+    auto* dr = upload(initial);
+    auto* dl = upload(linear);
+    long long* dp = nullptr;
+    int bad = 0;
+    if (cudaMalloc(&dp, sizeof(long long)) != cudaSuccess) return 1;
+    store_q4(dx, dl, kWidth, 0, rows, nullptr);
+    if (cudaMemcpy(linear.data(), dl, linear.size()*sizeof(block_q4_0), cudaMemcpyDeviceToHost) != cudaSuccess) return 1;
+    for (long long pos : {0LL, 253LL, 255LL, 256LL, 511LL, 4095LL, 8000LL}) {
+        expected = initial;
+        for (int r=0; r<rows; ++r)
+            std::memcpy(expected.data()+((pos+r)%ring)*nb, linear.data()+r*nb, nb*sizeof(block_q4_0));
+        bool ok = cudaMemcpy(dr, initial.data(), initial.size()*sizeof(block_q4_0), cudaMemcpyHostToDevice) == cudaSuccess;
+        ok &= cudaMemcpy(dp, &pos, sizeof(pos), cudaMemcpyHostToDevice) == cudaSuccess;
+        store_q4_at(dx, dr, kWidth, dp, rows, ring, nullptr);
+        ok &= cudaMemcpy(actual.data(), dr, actual.size()*sizeof(block_q4_0), cudaMemcpyDeviceToHost) == cudaSuccess;
+        ok &= std::memcmp(actual.data(), expected.data(), actual.size()*sizeof(block_q4_0)) == 0;
+        std::printf("store-ring pos=%lld %s\n", pos, ok ? "PASS" : "FAIL");
+        bad += !ok;
+    }
+    cudaFree(dx); cudaFree(dr); cudaFree(dl); cudaFree(dp);
+    return bad ? 1 : 0;
+}
+
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string(argv[1]) == "store-ring") return test_store_ring();
     bool decode = false, native = false, generic = false, batch = false, ring_test = false;
     for (int i = 1; i < argc; ++i) {
         const std::string arg(argv[i]);
