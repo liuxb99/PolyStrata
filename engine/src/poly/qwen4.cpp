@@ -1667,17 +1667,22 @@ void Qwen4::attn_store(Block& B, CacheSlot& S, int64_t pos, int n, bool kv_proj_
     const int kv_stride = n_kv_ * head_dim_;
     if (opt_.kv_format == KvFmt::kQ4_0) {
         const int nb = kv_stride / 32;
+        bool native_q4 = false;
+#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP) && !defined(STRATA_USE_HIP)
+        const char* env = std::getenv("STRATA_QWEN4_NATIVE_Q4");
+        native_q4 = env && env[0] == '1';
+#endif
         if (at) {
             store_q4_at(k_, S.k_q4, kv_stride, at, n, 0, st_);
             store_q4_at(v_, S.v_q4, kv_stride, at, n, 0, st_);
-            dequant_q4_to_q8(S.k_q4, S.k_codes, S.k_scales, kv_stride, n, st_, at);
-            dequant_q4_to_q8(S.v_q4, S.v_codes, S.v_scales, kv_stride, n, st_, at);
+            if (!native_q4) dequant_q4_to_q8(S.k_q4, S.k_codes, S.k_scales, kv_stride, n, st_, at);
+            if (!native_q4) dequant_q4_to_q8(S.v_q4, S.v_codes, S.v_scales, kv_stride, n, st_, at);
         } else {
             store_q4(k_, S.k_q4, kv_stride, pos, n, st_);
             store_q4(v_, S.v_q4, kv_stride, pos, n, st_);
-            dequant_q4_to_q8(S.k_q4 + (size_t) pos * nb, S.k_codes + (size_t) pos * kv_stride,
+            if (!native_q4) dequant_q4_to_q8(S.k_q4 + (size_t) pos * nb, S.k_codes + (size_t) pos * kv_stride,
                              S.k_scales + (size_t) pos * nb, kv_stride, n, st_);
-            dequant_q4_to_q8(S.v_q4 + (size_t) pos * nb, S.v_codes + (size_t) pos * kv_stride,
+            if (!native_q4) dequant_q4_to_q8(S.v_q4 + (size_t) pos * nb, S.v_codes + (size_t) pos * kv_stride,
                              S.v_scales + (size_t) pos * nb, kv_stride, n, st_);
         }
     } else if (opt_.kv_format == KvFmt::kQ8_0) {
@@ -3379,11 +3384,11 @@ void Qwen4::load_card_rows(const uint8_t* src, int64_t from, int64_t count, int6
                 std::memcpy((uint8_t*) B.h_v_q4 + at, src + sk, bytes); src += all;
             } else {
                 ck(cudaMemcpy((uint8_t*) B.k_q4 + at, src + sk, bytes, cudaMemcpyHostToDevice), "load rows k_q4");
-                dequant_q4_to_q8(B.k_q4 + (size_t) first * nb, B.k_codes + (size_t) first * kv_stride,
+                if (B.k_codes && B.v_codes) dequant_q4_to_q8(B.k_q4 + (size_t) first * nb, B.k_codes + (size_t) first * kv_stride,
                                  B.k_scales + (size_t) first * nb, kv_stride, (int) n, st_);
                 src += all;
                 ck(cudaMemcpy((uint8_t*) B.v_q4 + at, src + sk, bytes, cudaMemcpyHostToDevice), "load rows v_q4");
-                dequant_q4_to_q8(B.v_q4 + (size_t) first * nb, B.v_codes + (size_t) first * kv_stride,
+                if (B.k_codes && B.v_codes) dequant_q4_to_q8(B.v_q4 + (size_t) first * nb, B.v_codes + (size_t) first * kv_stride,
                                  B.v_scales + (size_t) first * nb, kv_stride, (int) n, st_);
                 src += all;
             }
