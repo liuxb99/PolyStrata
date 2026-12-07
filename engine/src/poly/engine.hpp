@@ -598,6 +598,17 @@ protected:
     /// Lifecycle hooks for external block drafters that track target hidden-state taps across calls.
     virtual void on_eval_done(int64_t pos0, int n) { (void) pos0; (void) n; }
     virtual void on_read_done(int64_t pos0, int n) { (void) pos0; (void) n; }
+    // Optional exact rollback for attention caches whose rejected rows can evict accepted rows.
+    virtual bool spec_packed() const { return false; }
+    virtual void spec_cache_begin() {}
+    virtual void spec_cache_end(bool) {}
+    void spec_begin(const int* seqs, int n);
+    void spec_finish(bool rollback);
+    void spec_healthy() const;
+    void window_impl(const int32_t* tokens, int t);
+    void keep_impl(int n);
+    void step_impl(const int* seqs, const int32_t* tokens, int n, const int32_t* guesses);
+    void keep_step_impl(const int* kept);
     virtual void on_keep(int64_t pos0, int n) { (void) pos0; (void) n; }
     virtual void on_keep_replay(bool active) { (void) active; }
     virtual void on_reset() {}
@@ -1359,6 +1370,17 @@ protected:
     bool windowed_ = false;      ///< the call under way is a window's
     // step() with guesses: a place for every sequence's state after its first row, and what keep_step() settles
     float* step_snap_ = nullptr;
+    struct SpecBackup {
+        int seq;
+        int64_t pos;
+        int64_t ahead_pos;
+        int32_t ahead_tok;
+        std::vector<float> state;
+        bool cache = false;
+    };
+    std::vector<SpecBackup> spec_backups_;
+    int spec_home_ = 0;
+    bool spec_poisoned_ = false;
     float* step_h_ = nullptr;           ///< draft_many() and keep_step(): the rows' model outputs, gathered
     Likeliest* h_guesses_ = nullptr;    ///< draft_many()'s guesses, pinned
     Likeliest *d_picks_ = nullptr, *h_picks_ = nullptr;   ///< step_picks()'s, on the card and pinned

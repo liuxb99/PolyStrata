@@ -2197,6 +2197,36 @@ int Qwen4::tail_key(int il, int) const {
     return pass_of(il);
 }
 
+bool Qwen4::spec_packed() const {
+    return basinkv_ && basinkv_->packed();
+}
+
+void Qwen4::spec_cache_begin() {
+    auto* pool = basin_for(bound());
+    std::vector<int> done;
+    done.reserve(slots_.size());
+    try {
+        for (const auto& s : slots_) {
+            if (s.basin_layer < 0) continue;
+            pool->checkpoint_layer(s.basin_layer, st_);
+            done.push_back(s.basin_layer);
+        }
+    } catch (...) {
+        // No model writes before all layers are checkpointed.
+        for (int layer : done) pool->commit_layer(layer);
+        throw;
+    }
+}
+
+void Qwen4::spec_cache_end(bool rollback) {
+    auto* pool = basin_for(bound());
+    for (const auto& s : slots_) {
+        if (s.basin_layer < 0) continue;
+        if (rollback) pool->rollback_layer(s.basin_layer, st_);
+        else pool->commit_layer(s.basin_layer);
+    }
+}
+
 void Qwen4::on_keep_truncate(int64_t new_pos, int, int) {
     if (!basinkv_) return;
     for (const CacheSlot& S : slots_) {

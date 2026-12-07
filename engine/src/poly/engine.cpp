@@ -5133,6 +5133,8 @@ void Engine::save_profile() const {
 }
 
 void Engine::reset() {
+    spec_healthy();
+    if (!spec_backups_.empty()) throw std::logic_error("reset: packed speculation is unsettled");
     OnCard here(device_, split_);
     ck(cudaMemsetAsync(state_, 0, state_n_ * sizeof(float), cs(st_)), "reset");
     pos_ = 0;
@@ -10124,7 +10126,87 @@ bool Engine::steps_guesses() const {
 
 int Engine::step_rows_alone() const { return std::min(rows_, kStageRows - 1); }
 
+void Engine::spec_healthy() const {
+    if (spec_poisoned_) throw std::runtime_error("packed Q4 rollback failed; reload the engine");
+}
+
+// One backup per physical sequence. state_n_ includes the recurrent state and the
+// committed draft input, not transient window outputs. R26 owns all packed bytes.
+void Engine::spec_begin(const int* seqs, int n) {
+    if (!spec_backups_.empty()) throw std::logic_error("nested packed speculation");
+    spec_home_ = bound_;
+    spec_backups_.reserve(n);
+    try {
+        for (int i = 0; i < n; ++i) {
+            hold(seqs[i]);
+            SpecBackup b{bound_, pos_, ahead_pos_, ahead_tok_, std::vector<float>(state_n_)};
+            sync_st("packed speculation checkpoint");
+            if (state_n_) ck(cudaMemcpy(b.state.data(), state_, state_n_ * sizeof(float), cudaMemcpyDeviceToHost),
+                             "packed speculation state save");
+            spec_cache_begin();
+            b.cache = true;
+            spec_backups_.push_back(std::move(b));
+        }
+        hold(spec_home_);
+    } catch (...) {
+        spec_finish(false); // No run was entered; discard only completed snapshots.
+        throw;
+    }
+}
+
+void Engine::spec_finish(bool rollback) {
+    try {
+        for (auto& b : spec_backups_) {
+            hold(b.seq);
+            if (b.cache) spec_cache_end(rollback);
+            if (!rollback) continue;
+            if (state_n_) ck(cudaMemcpy(state_, b.state.data(), state_n_ * sizeof(float), cudaMemcpyHostToDevice),
+                             "packed speculation state restore");
+            pos_ = b.pos;
+            ahead_pos_ = b.ahead_pos;
+            ahead_tok_ = b.ahead_tok;
+        }
+        hold(spec_home_);
+        spec_backups_.clear();
+        if (rollback) {
+            win_ = 0;
+            step_seqs_.clear();
+            fused_draft_ready_ = false;
+            rows_of_ = nullptr;
+            n_rows_of_ = 0;
+            tok_ = nullptr;
+        }
+    } catch (...) {
+        spec_poisoned_ = true;
+        spec_backups_.clear();
+        throw;
+    }
+}
+
 void Engine::step(const int* seqs, const int32_t* tokens, int n, const int32_t* guesses) {
+    spec_healthy();
+    if (!spec_backups_.empty()) throw std::logic_error("step: packed speculation is unsettled");
+    if (!spec_packed() || !guesses || n < 1 || n > std::min(rows_, sequences()) ||
+        !steps_guesses() || !step_seqs_.empty() ||
+        std::none_of(guesses, guesses + n, [](int32_t t) { return t >= 0; })) {
+        step_impl(seqs, tokens, n, guesses);
+        return;
+    }
+    for (int i = 0; i < n; ++i)
+        if (seqs[i] < 0 || seqs[i] >= sequences() || std::count(seqs, seqs + i, seqs[i]))
+            throw std::logic_error("step: no such sequence, or one twice");
+    OnCard here(device_, split_);
+    end_read();
+    spec_begin(seqs, n);
+    try {
+        step_impl(seqs, tokens, n, guesses);
+    } catch (...) {
+        spec_finish(true);
+        throw;
+    }
+}
+
+void Engine::step_impl(const int* seqs, const int32_t* tokens, int n, const int32_t* guesses) {
     // step_picks() asks this step only: taken first, so a step that throws (KvFull below) leaves no ask for the next
     const bool picks = std::exchange(step_picks_, false) && d_picks_;
     ++step_no_;   // (step_replay()'s clock)
@@ -10619,6 +10701,40 @@ int32_t Engine::picked(int i) const {
 }
 
 void Engine::keep_step(const int* kept) {
+    spec_healthy();
+    if (spec_backups_.empty()) { keep_step_impl(kept); return; }
+    if (step_seqs_.empty()) throw std::logic_error("keep_step: no packed batch to keep");
+    bool rejected = false;
+    for (size_t i = 0; i < step_seqs_.size(); ++i) {
+        if (kept[i] < 1 || kept[i] > step_rows_[i]) throw std::logic_error("invalid kept rows");
+        rejected |= kept[i] < step_rows_[i];
+    }
+    OnCard here(device_, split_);
+    const auto prev_tokens = stats_.tokens;
+    try {
+        if (rejected) {
+            const std::vector<int> ids = step_seqs_;
+            std::vector<int32_t> first(ids.size()), second(ids.size(), -1);
+            for (size_t i = 0; i < ids.size(); ++i) {
+                first[i] = step_tok_[2*i];
+                if (kept[i] == 2) second[i] = step_tok_[2*i + 1];
+            }
+            spec_finish(true);
+            spec_begin(ids.data(), (int) ids.size());
+            // Replay together through the same batch kernels, without rejected rows.
+            step_impl(ids.data(), first.data(), (int) ids.size(), second.data());
+        }
+        keep_step_impl(kept);
+        sync_st("packed speculation batch keep");
+        spec_finish(false);
+    } catch (...) {
+        stats_.tokens = prev_tokens;
+        if (!spec_backups_.empty()) spec_finish(true);
+        throw;
+    }
+}
+
+void Engine::keep_step_impl(const int* kept) {
     if (step_seqs_.empty()) throw std::logic_error("keep_step: no step with guesses to keep");
     OnCard here(device_, split_);
     const int home = bound_;
@@ -11561,8 +11677,25 @@ unsigned Engine::snap_tokens(int t) const {
 // written again when the position gets its real token.  So they leave the state as it was after tokens of the
 // window (snap_, snap_tokens()), and keep() puts back the one after the last token that was right.
 void Engine::window(const int32_t* tokens, int t) {
+    spec_healthy();
+    if (!spec_backups_.empty()) throw std::logic_error("window: packed speculation is unsettled");
+    if (!spec_packed() || t < 2 || t > opt_.window) { window_impl(tokens, t); return; }
+    if (next_ || split_) throw std::logic_error("packed speculative windows require one GPU");
+    OnCard here(device_, split_);
+    end_read();
+    const int seq = bound_;
+    spec_begin(&seq, 1);
+    try {
+        window_impl(tokens, t);
+    } catch (...) {
+        spec_finish(true);
+        throw;
+    }
+}
+
+void Engine::window_impl(const int32_t* tokens, int t) {
     const bool picks = !next_ && std::exchange(eval_picks_, false) && d_picks_;
-    const bool want_fuse = !next_ && std::exchange(fuse_draft_, false);
+    const bool want_fuse = !next_ && std::exchange(fuse_draft_, false) && !spec_packed();
     fused_draft_ready_ = false;
     if (t < 1 || t > opt_.window) {
         for (Engine* e = next_.get(); e; e = e->next_.get()) e->eval_picks_ = false;
@@ -11662,6 +11795,31 @@ void Engine::took_way(int t, double ms) {
 }
 
 void Engine::keep(int n) {
+    spec_healthy();
+    if (spec_backups_.empty()) { keep_impl(n); return; }
+    if (n < 1 || n > win_) throw std::logic_error("keep takes 1 to the window's tokens");
+    OnCard here(device_, split_);
+    const auto prev_tokens = stats_.tokens;
+    try {
+        if (n < win_) {
+            const std::vector<int32_t> prefix(win_tok_, win_tok_ + n);
+            const int seq = bound_;
+            spec_finish(true);
+            spec_begin(&seq, 1);
+            // Replay all kept rows, never start with resident slots polluted by a rejected row.
+            window_impl(prefix.data(), n);
+        }
+        keep_impl(n);
+        sync_st("packed speculation window keep");
+        spec_finish(false);
+    } catch (...) {
+        stats_.tokens = prev_tokens;
+        if (!spec_backups_.empty()) spec_finish(true);
+        throw;
+    }
+}
+
+void Engine::keep_impl(int n) {
     if (n < 1 || n > win_) throw std::logic_error("keep takes 1 to the window's tokens");
     OnCard here(device_, split_);
     // The next card reads the window's rows again for the tokens it puts through its layers again: a right token's

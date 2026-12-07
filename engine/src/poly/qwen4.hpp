@@ -47,6 +47,9 @@ protected:
     void on_keep(int64_t pos0, int n) override;
     void on_keep_replay(bool active) override;
     void on_reset() override;
+    bool spec_packed() const override;
+    void spec_cache_begin() override;
+    void spec_cache_end(bool rollback) override;
     void on_keep_truncate(int64_t new_pos, int kept, int win) override;
     void on_after_keep(int64_t new_pos) override;
     bool can_record(int n) const override;
