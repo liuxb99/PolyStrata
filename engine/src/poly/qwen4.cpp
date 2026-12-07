@@ -786,7 +786,26 @@ void Qwen4::alloc_caches() {
                      fp.gpu_total_bytes * mib, fp.gpu_hot_kv_bytes * mib, fp.gpu_index_bytes * mib,
                      fp.gpu_meta_bytes * mib, fp.host_pinned_bytes * mib);
         basin_stage_rows_ = std::min(opt_.max_context, std::max(4096, rows_));
-        const size_t basin_row = basinkv_->packed() ? (size_t) n_kv_ * (head_dim_ / 32) * sizeof(block_q4_0) : row;
+        const int default_stage_rows = basin_stage_rows_;
+        const bool packed_stage = basinkv_->packed();
+        // Keep the exact prefix, but cap the packed gather temporary. The
+        // existing online softmax merge combines pieces without any F16 KV.
+        // Leave non-packed configurations and the default path unchanged.
+        if (packed_stage) {
+            const char* cap = std::getenv("STRATA_BASIN_Q4_PREFILL_STAGE");
+            if (cap && *cap) {
+                char* end = nullptr;
+                const long nr = std::strtol(cap, &end, 10);
+                if (end == cap || *end || nr < 128 || nr > 4096 || nr % cfg.block_size != 0)
+                    throw std::invalid_argument("STRATA_BASIN_Q4_PREFILL_STAGE needs 128..4096 rows in full blocks");
+                basin_stage_rows_ = std::min(basin_stage_rows_, (int) nr);
+            }
+        }
+        const size_t basin_row = packed_stage ? (size_t) n_kv_ * (head_dim_ / 32) * sizeof(block_q4_0) : row;
+        if (packed_stage)
+            std::fprintf(stderr, "Qwen4 Q4 prefill stage: rows=%d byte_pair=%zu default_rows=%d default_byte_pair=%zu\n",
+                         basin_stage_rows_, 2 * (size_t) basin_stage_rows_ * basin_row,
+                         default_stage_rows, 2 * (size_t) default_stage_rows * basin_row);
         basin_stage_k_ = (uint16_t*) dmalloc((size_t) basin_stage_rows_ * basin_row, "BasinKV prefill stage K");
         basin_stage_v_ = (uint16_t*) dmalloc((size_t) basin_stage_rows_ * basin_row, "BasinKV prefill stage V");
     }

@@ -1,0 +1,56 @@
+[
+  {
+    "passed": true,
+    "baseline": {
+      "sec": 28.082,
+      "sha": "561d0965ab953d80f144db7b5fed153aead06dacefce59b65b32327a1ec4d4c0",
+      "kv_pair_bytes": 672192,
+      "packed": true,
+      "exit": 0,
+      "rows": 1167
+    },
+    "executable_sha256": "a1aff37b013b5c8037e318ac85ae719064557f59f9966087d423c4cbbdc20f6a",
+    "packed_bounded": {
+      "sec": 26.713,
+      "sha": "561d0965ab953d80f144db7b5fed153aead06dacefce59b65b32327a1ec4d4c0",
+      "kv_pair_bytes": 589824,
+      "packed": true,
+      "exit": 0,
+      "rows": 1024
+    },
+    "context": 1103,
+    "exact_tokens_sha256": true,
+    "top5_compare": {
+      "rows": 32,
+      "rank_lists_equal": 3,
+      "largest_common_printed_probability_delta": 0.059784000000000004
+    }
+  },
+  {
+    "passed": true,
+    "baseline": {
+      "sec": 58.01,
+      "sha": "f44636e3f878fcff7aa21dbdb3f5889f891e0b9e01451dac0309304025e9a8e8",
+      "kv_pair_bytes": 2359296,
+      "packed": true,
+      "exit": 0,
+      "rows": 4096
+    },
+    "executable_sha256": "a1aff37b013b5c8037e318ac85ae719064557f59f9966087d423c4cbbdc20f6a",
+    "packed_bounded": {
+      "sec": 59.464,
+      "sha": "f44636e3f878fcff7aa21dbdb3f5889f891e0b9e01451dac0309304025e9a8e8",
+      "kv_pair_bytes": 589824,
+      "packed": true,
+      "exit": 0,
+      "rows": 1024
+    },
+    "context": 4096,
+    "exact_tokens_sha256": true,
+    "top5_compare": {
+      "rows": 32,
+      "rank_lists_equal": 6,
+      "largest_common_printed_probability_delta": 0.0032720000000000526
+    }
+  }
+]
