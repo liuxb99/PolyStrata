@@ -1,0 +1,8 @@
+{
+    "case":  "prompt-4096-batch-2",
+    "exit":  0,
+    "wall_s":  207.12,
+    "gpu_board_peak_MiB":  2841,
+    "packed":  true,
+    "exe_sha256":  "7d872fa7b67dcf181087a7477be5779fdc5a2f3a05261d1cf44e2c5cb0c8cd1a"
+}

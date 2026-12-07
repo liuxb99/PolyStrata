@@ -1,0 +1,8 @@
+{
+    "case":  "prompt-300-batch-1",
+    "exit":  0,
+    "wall_s":  24.45,
+    "gpu_board_peak_MiB":  2667,
+    "packed":  true,
+    "exe_sha256":  "7d872fa7b67dcf181087a7477be5779fdc5a2f3a05261d1cf44e2c5cb0c8cd1a"
+}

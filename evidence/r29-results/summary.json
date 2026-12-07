@@ -1,0 +1,238 @@
+{
+  "matrix": "o87-q4-matrix-20261207-202409",
+  "binary_sha256": "7d872fa7b67dcf181087a7477be5779fdc5a2f3a05261d1cf44e2c5cb0c8cd1a",
+  "passed": 9,
+  "cases": [
+    {
+      "prompt_tokens": 300,
+      "batch": 1,
+      "case": "prompt-300-batch-1",
+      "status": "PASS",
+      "matched": [
+        [
+          1,
+          32,
+          32
+        ]
+      ],
+      "drafts_accepted": 16,
+      "drafts_attempted": 16,
+      "wall_s": 24.45,
+      "gpu_board_peak_MiB": 2667,
+      "raw_log_sha256": "cd4cad786a27a6d126f55b9749b0097a192e6b177de4dda1343ab44b56784da6",
+      "raw_args_sha256": "8cbd37c4b0a0378b9637012a1a464952f2d4e04ee2d607d0ec829f6dcf9b02bd"
+    },
+    {
+      "prompt_tokens": 300,
+      "batch": 2,
+      "case": "prompt-300-batch-2",
+      "status": "PASS",
+      "matched": [
+        [
+          1,
+          32,
+          32
+        ],
+        [
+          2,
+          32,
+          32
+        ]
+      ],
+      "drafts_accepted": 32,
+      "drafts_attempted": 32,
+      "wall_s": 30.27,
+      "gpu_board_peak_MiB": 2801,
+      "raw_log_sha256": "cd018441bac38e7a5190ef31b048b233b1de1f4a1309ac1a86095af138703919",
+      "raw_args_sha256": "36bad5ba4562a3025f2d3cc9d0c48c939747ad3452ce1e865447c2c36a1ca9c6"
+    },
+    {
+      "prompt_tokens": 300,
+      "batch": 4,
+      "case": "prompt-300-batch-4",
+      "status": "PASS",
+      "matched": [
+        [
+          1,
+          32,
+          32
+        ],
+        [
+          2,
+          32,
+          32
+        ],
+        [
+          3,
+          32,
+          32
+        ],
+        [
+          4,
+          32,
+          32
+        ]
+      ],
+      "drafts_accepted": 64,
+      "drafts_attempted": 64,
+      "wall_s": 43.68,
+      "gpu_board_peak_MiB": 3071,
+      "raw_log_sha256": "74e642272311137bdccb2bbf2af660f6a8ca469e9a3f6a90aa6e5a37886fb2e0",
+      "raw_args_sha256": "630ebd14d25df6e7c87dc9b98758d4776a1447054f2b8674cc60d6254d03930e"
+    },
+    {
+      "prompt_tokens": 1024,
+      "batch": 1,
+      "case": "prompt-1024-batch-1",
+      "status": "PASS",
+      "matched": [
+        [
+          1,
+          32,
+          32
+        ]
+      ],
+      "drafts_accepted": 16,
+      "drafts_attempted": 16,
+      "wall_s": 37.86,
+      "gpu_board_peak_MiB": 2673,
+      "raw_log_sha256": "d8fb34494f31975b1d0076ee8a16de34f9446cb8620025d0401f1003680b666f",
+      "raw_args_sha256": "c40b008f0112b83dadde3d0925af410c275a2cb39a01d49032c65db82128b9fb"
+    },
+    {
+      "prompt_tokens": 1024,
+      "batch": 2,
+      "case": "prompt-1024-batch-2",
+      "status": "PASS",
+      "matched": [
+        [
+          1,
+          32,
+          32
+        ],
+        [
+          2,
+          32,
+          32
+        ]
+      ],
+      "drafts_accepted": 32,
+      "drafts_attempted": 32,
+      "wall_s": 60.01,
+      "gpu_board_peak_MiB": 2809,
+      "raw_log_sha256": "d80107fb39a8879a11f0cbff74c77a1d7a261cec6eadf6bb36bff9248d5a94fe",
+      "raw_args_sha256": "2345cca13a6974d390f93f4359387a57ae9564c57108d388f71974555bf1e4c0"
+    },
+    {
+      "prompt_tokens": 1024,
+      "batch": 4,
+      "case": "prompt-1024-batch-4",
+      "status": "PASS",
+      "matched": [
+        [
+          1,
+          32,
+          32
+        ],
+        [
+          2,
+          32,
+          32
+        ],
+        [
+          3,
+          32,
+          32
+        ],
+        [
+          4,
+          32,
+          32
+        ]
+      ],
+      "drafts_accepted": 64,
+      "drafts_attempted": 64,
+      "wall_s": 112.08,
+      "gpu_board_peak_MiB": 3079,
+      "raw_log_sha256": "829891664fef9ca76db86afdb9fb73756c950dd0904923821849b64905c5144c",
+      "raw_args_sha256": "736a6cdf67a3572a0c41b544a529b53dc8701f6ab80ddcb33163a50bab3e3a08"
+    },
+    {
+      "prompt_tokens": 4096,
+      "batch": 1,
+      "case": "prompt-4096-batch-1",
+      "status": "PASS",
+      "matched": [
+        [
+          1,
+          32,
+          32
+        ]
+      ],
+      "drafts_accepted": 16,
+      "drafts_attempted": 16,
+      "wall_s": 107.62,
+      "gpu_board_peak_MiB": 2705,
+      "raw_log_sha256": "180152d141de38d1b240c67230a08748c879a7bb3a38b447bd223c0d58531660",
+      "raw_args_sha256": "c103efdfe39bfba5226144743336404bd1394df12fd27366550b8cb63b71ce55"
+    },
+    {
+      "prompt_tokens": 4096,
+      "batch": 2,
+      "case": "prompt-4096-batch-2",
+      "status": "PASS",
+      "matched": [
+        [
+          1,
+          32,
+          32
+        ],
+        [
+          2,
+          32,
+          32
+        ]
+      ],
+      "drafts_accepted": 32,
+      "drafts_attempted": 32,
+      "wall_s": 207.12,
+      "gpu_board_peak_MiB": 2841,
+      "raw_log_sha256": "41c8ff040873e2022abed47e0a0b64626128cbc716f1056daa6f896e6859f7fa",
+      "raw_args_sha256": "c9e4fb87c3636d752cbb0d742ad795def11aa7e96b79e7101ad95858fdaa1987"
+    },
+    {
+      "prompt_tokens": 4096,
+      "batch": 4,
+      "case": "prompt-4096-batch-4",
+      "status": "PASS",
+      "matched": [
+        [
+          1,
+          32,
+          32
+        ],
+        [
+          2,
+          32,
+          32
+        ],
+        [
+          3,
+          32,
+          32
+        ],
+        [
+          4,
+          32,
+          32
+        ]
+      ],
+      "drafts_accepted": 64,
+      "drafts_attempted": 64,
+      "wall_s": 396.7,
+      "gpu_board_peak_MiB": 3117,
+      "raw_log_sha256": "f3a2d43c92268ecd1bf11111b22d31277f9752db7b0b35820fdd531b2f5461ff",
+      "raw_args_sha256": "9ddb0b94459b61138067c2cd591b5a6c9c279e2fee61da611898703413b70b61"
+    }
+  ]
+}
