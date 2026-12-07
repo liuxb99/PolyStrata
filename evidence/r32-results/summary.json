@@ -1,0 +1,86 @@
+[
+  {
+    "prompt": 96,
+    "passed": true,
+    "executable_sha256": "997b096f6febe63d4248806312de9a039de7e75deb44162be41d0f61226c2a01",
+    "forced_failure_fallback_pass": true,
+    "exact_ordered_drafts": true,
+    "runs": {
+      "eager": {
+        "exit": 0,
+        "seconds": 25.933,
+        "captured": 0,
+        "native": true,
+        "eager_fallback": 0,
+        "continuation_ms": 5461,
+        "split_reused": 0,
+        "greedy": true,
+        "reused": 0
+      },
+      "forced-resource": {
+        "exit": 0,
+        "seconds": 25.17,
+        "captured": 0,
+        "native": true,
+        "eager_fallback": 1960,
+        "continuation_ms": 5433,
+        "split_reused": 0,
+        "greedy": true,
+        "reused": 0
+      },
+      "graphs": {
+        "exit": 0,
+        "seconds": 25.47,
+        "captured": 400,
+        "native": true,
+        "eager_fallback": 0,
+        "continuation_ms": 5443,
+        "split_reused": 1280,
+        "greedy": true,
+        "reused": 1560
+      }
+    }
+  },
+  {
+    "prompt": 300,
+    "passed": true,
+    "executable_sha256": "997b096f6febe63d4248806312de9a039de7e75deb44162be41d0f61226c2a01",
+    "forced_failure_fallback_pass": true,
+    "exact_ordered_drafts": true,
+    "runs": {
+      "eager": {
+        "exit": 0,
+        "seconds": 51.332,
+        "captured": 0,
+        "native": true,
+        "eager_fallback": 0,
+        "continuation_ms": 3279,
+        "split_reused": 0,
+        "greedy": true,
+        "reused": 0
+      },
+      "forced-resource": {
+        "exit": 0,
+        "seconds": 45.828,
+        "captured": 0,
+        "native": true,
+        "eager_fallback": 1280,
+        "continuation_ms": 3462,
+        "split_reused": 0,
+        "greedy": true,
+        "reused": 0
+      },
+      "graphs": {
+        "exit": 0,
+        "seconds": 46.4,
+        "captured": 80,
+        "native": true,
+        "eager_fallback": 0,
+        "continuation_ms": 3477,
+        "split_reused": 1200,
+        "greedy": true,
+        "reused": 1200
+      }
+    }
+  }
+]

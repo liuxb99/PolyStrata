@@ -10295,6 +10295,27 @@ void Engine::step_impl(const int* seqs, const int32_t* tokens, int n, const int3
 
     const size_t wn = (size_t) opt_.window, recs = 3 * wn + (size_t) opt_.batch + 1, rec = (size_t) R - 1;
     const bool replay = opt_.graphs && !opt_.basinkv && !opt_.dump && !prompt_scratch_;
+    const char* packed_tail_arg = std::getenv("STRATA_Q4_BATCH_TAIL_GRAPH");
+    const bool packed_tail_graph = packed_tail_arg && packed_tail_arg[0]=='1' && R>1 &&
+        opt_.graphs && !opt_.dump && !split_ && !prompt_scratch_ && packed_step_graph_tail();
+    const bool packed_graph_audit = packed_tail_graph && std::getenv("STRATA_Q4_BATCH_TAIL_GRAPH_AUDIT");
+    size_t packed_tail_captured=0, packed_tail_reused=0, packed_tail_eager=0, packed_split_reused=0;
+    const auto tail_step = [&](Layer& L, int il, int m, int row0, bool half) {
+        // The caller has already shifted the fixed scratch buffers by row0.
+        // Neither packed KV/attention, expert kernels nor routing is captured.
+        if (!packed_tail_graph || !L.fixed || moe_left_) {
+            layer_tail(L, il, m);
+            return;
+        }
+        const std::vector<int> key_tail{0x5132, m, row0, half ? 1 : 0};
+        const bool existing = L.rows_tails.find(key_tail) != L.rows_tails.end();
+        if (step_replay(L.rows_tails, key_tail, [&] { layer_tail(L, il, m); })) {
+            if (existing) {
+                ++packed_tail_reused;
+                if (half) ++packed_split_reused;
+            } else ++packed_tail_captured;
+        } else ++packed_tail_eager;
+    };
     const auto replayed = [&](std::vector<void*>& made, size_t key, auto&& work) -> bool {
         if (made.size() <= key) made.resize(key + 1, nullptr);
         if (!made[key]) made[key] = record(work);
@@ -10482,7 +10503,7 @@ void Engine::step_impl(const int* seqs, const int32_t* tokens, int n, const int3
                 Layer& L = layers_[(size_t) il];
                 if (add) moe_add(m);
                 if (replay && L.fixed) replayed(L.tail, rk, [&] { layer_tail(L, il, m); });
-                else layer_tail(L, il, m);
+                else tail_step(L, il, m, first[k], true);
             }
             int j = il < 0 ? lo_ : il + 1;
             for (; j < hi_; ++j) {
@@ -10651,9 +10672,12 @@ void Engine::step_impl(const int* seqs, const int32_t* tokens, int n, const int3
         } else if (replay && L.fixed) {
             replayed(L.tail, rec, [&] { layer_tail(L, il, R); });
         } else {
-            layer_tail(L, il, R);
+            tail_step(L, il, R, 0, false);
         }
     }
+    if (packed_graph_audit)
+        std::fprintf(stderr,"packed-q4-tail-graph rows=%d captured=%zu reused=%zu eager=%zu split_reused=%zu\n",
+                     R,packed_tail_captured,packed_tail_reused,packed_tail_eager,packed_split_reused);
     if (step_pending.active) {
         defer_finish(step_pending);
         if (batch_heads()) rows_of_ = rows.data(), n_rows_of_ = R;

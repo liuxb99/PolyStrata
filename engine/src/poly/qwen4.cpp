@@ -2812,6 +2812,14 @@ void Qwen4::layer_head(Layer& L, int il, int n) {
     if (!batched(L, n)) moe_router(L, n);
 }
 
+bool Qwen4::packed_step_graph_tail() const {
+#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP) && !defined(STRATA_USE_HIP)
+    return spec_packed() && !loop_on();
+#else
+    return false;
+#endif
+}
+
 void Qwen4::layer_tail(Layer&, int il, int n) {
     bool tap_done = false;
     const bool allow_df2_tap = !loop_on() || il < loop_core_start_ || il >= loop_core_end_ || pass_ == loop_n_pass_ - 1;

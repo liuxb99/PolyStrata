@@ -811,6 +811,8 @@ protected:
     /// own sequence after the experts (Inkling 2's convolution of the experts' sum).  step() then records a tail by
     /// its rows' sequences, as a head, and does not split the rows into halves.
     virtual bool tail_by_rows() const { return false; }
+    // Stateless tail only: never capture host-managed packed KV appends.
+    virtual bool packed_step_graph_tail() const { return false; }
     /// The architecture's step() rows leave the recurrent state after a row at Row::snap (step() with guesses).
     virtual bool rows_snaps() const { return false; }
     /// While step() runs a head in one call: each row's sequence and position, row after row; else null.  snap: for

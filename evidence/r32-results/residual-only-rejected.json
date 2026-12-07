@@ -1,0 +1,69 @@
+[
+    {
+        "prompt":  96,
+        "passed":  true,
+        "executable_sha256":  "c37ae39ca987b18e5d34e6f88a7238d4828a8c6515fcdecfdb6f134b4793cefc",
+        "forced_failure_fallback_pass":  true,
+        "exact_ordered_drafts":  true,
+        "runs":  {
+                     "eager":  {
+                                   "exit":  0,
+                                   "seconds":  26.472,
+                                   "captured":  0,
+                                   "native":  true,
+                                   "eager_fallback":  0,
+                                   "continuation_ms":  5366,
+                                   "greedy":  true,
+                                   "reused":  0
+                               },
+                     "forced-resource":  {
+                                             "exit":  0,
+                                             "seconds":  25.181,
+                                             "captured":  0,
+                                             "native":  true,
+                                             "eager_fallback":  360,
+                                             "continuation_ms":  5479,
+                                             "greedy":  true,
+                                             "reused":  0
+                                         },
+                     "graphs":  {
+                                    "exit":  0,
+                                    "seconds":  25.33,
+                                    "captured":  80,
+                                    "native":  true,
+                                    "eager_fallback":  0,
+                                    "continuation_ms":  5546,
+                                    "greedy":  true,
+                                    "reused":  280
+                                }
+                 }
+    },
+    {
+        "passed":  false,
+        "executable_sha256":  "c37ae39ca987b18e5d34e6f88a7238d4828a8c6515fcdecfdb6f134b4793cefc",
+        "prompt":  300,
+        "exact_ordered_drafts":  true,
+        "runs":  {
+                     "graphs":  {
+                                    "exit":  0,
+                                    "seconds":  44.994,
+                                    "captured":  0,
+                                    "native":  true,
+                                    "eager_fallback":  0,
+                                    "continuation_ms":  3377,
+                                    "greedy":  true,
+                                    "reused":  0
+                                },
+                     "eager":  {
+                                   "exit":  0,
+                                   "seconds":  43.889,
+                                   "captured":  0,
+                                   "native":  true,
+                                   "eager_fallback":  0,
+                                   "continuation_ms":  3371,
+                                   "greedy":  true,
+                                   "reused":  0
+                               }
+                 }
+    }
+]

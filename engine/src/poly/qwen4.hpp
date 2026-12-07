@@ -89,6 +89,7 @@ protected:
     int current_pass() const override { return pass_; }
     bool reads_by_layer() const override { return !loop_on(); }
     bool tail_by_rows() const override { return loop_on(); }
+    bool packed_step_graph_tail() const override;
     int carry_rows() const override;
     void carry_at(float* at) override;
     float* carried(int i) override;

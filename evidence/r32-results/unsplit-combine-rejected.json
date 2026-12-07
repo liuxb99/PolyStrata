@@ -1,0 +1,86 @@
+[
+    {
+        "prompt":  96,
+        "passed":  true,
+        "executable_sha256":  "e3d4b993538fc12db308f35ad48026a12c94a731d9ecae700af5b91fc27f95bd",
+        "forced_failure_fallback_pass":  true,
+        "exact_ordered_drafts":  true,
+        "runs":  {
+                     "eager":  {
+                                   "exit":  0,
+                                   "seconds":  40.888,
+                                   "captured":  0,
+                                   "native":  true,
+                                   "combine":  0,
+                                   "eager_fallback":  0,
+                                   "continuation_ms":  6031,
+                                   "greedy":  true,
+                                   "reused":  0
+                               },
+                     "forced-resource":  {
+                                             "exit":  0,
+                                             "seconds":  38.796,
+                                             "captured":  0,
+                                             "native":  true,
+                                             "combine":  0,
+                                             "eager_fallback":  360,
+                                             "continuation_ms":  5950,
+                                             "greedy":  true,
+                                             "reused":  0
+                                         },
+                     "graphs":  {
+                                    "exit":  0,
+                                    "seconds":  39.334,
+                                    "captured":  80,
+                                    "native":  true,
+                                    "combine":  0,
+                                    "eager_fallback":  0,
+                                    "continuation_ms":  6245,
+                                    "greedy":  true,
+                                    "reused":  280
+                                }
+                 }
+    },
+    {
+        "prompt":  300,
+        "passed":  false,
+        "executable_sha256":  "e3d4b993538fc12db308f35ad48026a12c94a731d9ecae700af5b91fc27f95bd",
+        "forced_failure_fallback_pass":  false,
+        "exact_ordered_drafts":  true,
+        "runs":  {
+                     "eager":  {
+                                   "exit":  0,
+                                   "seconds":  54.553,
+                                   "captured":  0,
+                                   "native":  true,
+                                   "combine":  0,
+                                   "eager_fallback":  0,
+                                   "continuation_ms":  3809,
+                                   "greedy":  true,
+                                   "reused":  0
+                               },
+                     "forced-resource":  {
+                                             "exit":  0,
+                                             "seconds":  56.103,
+                                             "captured":  0,
+                                             "native":  true,
+                                             "combine":  0,
+                                             "eager_fallback":  0,
+                                             "continuation_ms":  3849,
+                                             "greedy":  true,
+                                             "reused":  0
+                                         },
+                     "graphs":  {
+                                    "exit":  0,
+                                    "seconds":  54.478,
+                                    "captured":  0,
+                                    "native":  true,
+                                    "combine":  0,
+                                    "eager_fallback":  0,
+                                    "continuation_ms":  3787,
+                                    "greedy":  true,
+                                    "reused":  0
+                                }
+                 }
+    }
+]
