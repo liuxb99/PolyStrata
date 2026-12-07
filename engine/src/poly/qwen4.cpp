@@ -3162,6 +3162,121 @@ void Qwen4::draft_rows(const int32_t* tokens, int first, int n) {
     ahead_pos_ = -1;
 }
 
+// Opt-in R30 validation path. Batch the projections/FFN/head, but each
+// attention row still uses its own packed Q4 pool and one exact position.
+bool Qwen4::draft_residual_many(const int* seqs, const int32_t* tokens, int n, int32_t* guesses) {
+    const char* enabled = std::getenv("STRATA_Q4_BATCH_DRAFT_FUSED");
+    if (!enabled || enabled[0] != '1' || !spec_packed() || n < 2 ||
+        n > std::max(1, buf_rows_ / 2) || n * hc_ > rows_) return false;
+    const int home = bound();
+    const size_t e = (size_t) n_embd_, dh = (size_t) hc_dim_;
+    const int il = n_layer_;
+    Layer& L = layers_[(size_t) il];
+    Block& B = blocks_[(size_t) il];
+    const int bl = slots_[(size_t) il].basin_layer;
+    if (bl < 0) return false;
+    std::vector<Row> rows;
+    std::vector<int> source;
+    std::vector<int> checkpointed;
+    rows.reserve(n); source.reserve(n); checkpointed.reserve(n);
+    for (int i = 0; i < n; ++i) {
+        if (seqs[i] < 0 || seqs[i] >= sequences() || std::count(seqs, seqs + i, seqs[i]))
+            throw std::logic_error("packed batch draft needs distinct valid sequence ids");
+        if (tokens[i] < 0 || tokens[i] >= n_vocab_)
+            throw std::runtime_error("packed batch draft token outside vocabulary");
+    }
+    try {
+        if (!ev_hr_) {
+            cudaEvent_t ev = nullptr;
+            ck(cudaEventCreateWithFlags(&ev, cudaEventDisableTiming), "packed draft embed");
+            ev_hr_ = ev;
+        } else ck(cudaEventSynchronize((cudaEvent_t) ev_hr_), "packed draft embed");
+        for (int i = 0; i < n; ++i) {
+            guesses[i] = -1;
+            hold(seqs[i]);
+            if (pos_ + 2 > opt_.max_context) continue;
+            cover(pos_ + 1);
+            const size_t j = rows.size();
+            input(tokens[i], pos_, h_r_ + j * e);
+            h_at_[2*j] = pos_;
+            h_at_[2*j+1] = turn(pos_);
+            ck(cudaMemcpyAsync(step_h_ + j * dh, hn_, dh * sizeof(float),
+                               cudaMemcpyDeviceToDevice, cs(st_)), "packed draft gather");
+            rows.push_back({seqs[i], pos_});
+            source.push_back(i);
+        }
+        const int m = (int) rows.size();
+        if (m == 0) {
+            hold(home);
+            return true;
+        }
+        // Keep drafts recoverable, snapshot just their layer. Main speculative
+        // transaction is separate and starts after this completed draft phase.
+        for (const auto& row : rows) {
+            basin_for(row.seq)->checkpoint_layer(bl, st_);
+            checkpointed.push_back(row.seq);
+        }
+        copy2(h_r_, cur_, m * n_embd_, nullptr, nullptr, 0, st_);
+        copy2(h_at_, at_, m * 2 * (int)(sizeof(long long)/sizeof(float)), nullptr, nullptr, 0, st_);
+        ck(cudaEventRecord((cudaEvent_t) ev_hr_, cs(st_)), "packed draft embed");
+        q4_mtp_eh_concat(cur_, step_h_, fp(d_enorm_), fp(d_hnorm_), gr_xn_, n_embd_, hc_, m, rms_eps_, st_);
+        const int lanes = m * hc_;
+        const int tile = std::max(1, std::min({8, kStageRows - 1, rows_}));
+        for (int at = 0; at < lanes; at += tile)
+            lin(d_proj_, gr_xn_ + (size_t) at * 2 * e, r_ + (size_t) at * e, std::min(tile, lanes - at));
+        gr_read(B.hc_attn, r_, xn_, xq_, gr_inj_attn_, m);
+        rows_of_ = rows.data();
+        n_rows_of_ = m;
+        attn_rows(B, slots_[(size_t) il], il, m);
+        rows_of_ = nullptr;
+        n_rows_of_ = 0;
+        gr_read_after_write(B.hc_ffn, r_, ao_, gr_inj_attn_, xn_, xq_, gr_inj_ffn_, m);
+        moe_router(L, m);
+        ck(cudaEventRecord((cudaEvent_t) ev_, cs(st_)), "packed draft router");
+        moe_shared(L, il, m);
+        tok_ = nullptr;
+        if (moe(L, il, m)) moe_add(m);
+        q4_gr_write(r_, fo_, gr_inj_ffn_, n_embd_, hc_, m, st_);
+        for (int j = 0; j < m; ++j)
+            copy2(r_ + (size_t) j * dh, seq_state(rows[(size_t) j].seq, hn_) + dh, hc_dim_, nullptr, nullptr, 0, st_);
+        gr_read(d_hc_head_, r_, xn_, xq_, nullptr, m);
+        Dev head = output_;
+        head.n_out = Engine::draft_rows();
+        lin(head, xn_, wlogits_, m, xq_);
+        finish_logits(wlogits_, m);
+        for (int j = 0; j < m; ++j)
+            likeliest(wlogits_ + (size_t) j * head.n_out, head.n_out, h_guesses_ + j, st_);
+        sync_st("packed fused drafts");
+        for (int j = 0; j < m; ++j) {
+            hold(rows[(size_t) j].seq);
+            ahead_pos_ = rows[(size_t) j].pos;
+            ahead_tok_ = tokens[source[(size_t) j]];
+            guesses[source[(size_t) j]] = h_guesses_[j].token;
+        }
+        hold(home);
+        for (int seq : checkpointed) basin_for(seq)->commit_layer(bl);
+        if (std::getenv("STRATA_Q4_DRAFT_AUDIT"))
+            std::fprintf(stderr, "q4-fused-draft actual_rows=%d\n", m);
+        return true;
+    } catch (...) {
+        rows_of_ = nullptr;
+        n_rows_of_ = 0;
+        tok_ = nullptr;
+        try {
+            for (int seq : checkpointed) {
+                basin_for(seq)->rollback_layer(bl, st_);
+                hold(seq);
+                ahead_pos_ = -1;
+            }
+            hold(home);
+        } catch (...) {
+            spec_invalidate();
+            throw;
+        }
+        throw;
+    }
+}
+
 void Qwen4::draft_step(int32_t token, int i) {
     Layer& L = layers_[(size_t) n_layer_];
     Block& B = blocks_[(size_t) n_layer_];

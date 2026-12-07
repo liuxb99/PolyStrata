@@ -602,6 +602,8 @@ protected:
     virtual bool spec_packed() const { return false; }
     virtual void spec_cache_begin() {}
     virtual void spec_cache_end(bool) {}
+    virtual bool draft_residual_many(const int*, const int32_t*, int, int32_t*) { return false; }
+    void spec_invalidate() { spec_poisoned_ = true; }
     void spec_begin(const int* seqs, int n);
     void spec_finish(bool rollback);
     void spec_healthy() const;

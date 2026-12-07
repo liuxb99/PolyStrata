@@ -1,0 +1,46 @@
+strata-poly: the experts' split is frozen for the engine's whole run (STRATA_FREEZE_EXPERTS): greedy answers are a function of the request alone, and the only cache change after load is the serve VRAM resize
+strata-poly: Qwen4 BasinKV: 11 attn layers, resident 256 tok (2 sink + 10 sparse + 4 local, B=16), cap=8, index=quest (alpha=0.25, beta=0.10), host=q4_0, UVA=on | GPU 2.1 MiB (hot 1.5 + idx 0.4 + meta 0.2), pinned RAM 3.2 MiB
+strata-poly: Qwen4 STRATA_GDN_MMA: prefill through chunked GDN MMA (sigmoid gate)
+strata-poly: 18.1 GiB of RAM free for 16.8 GiB of experts outside VRAM: they do not fit, so the ones used most stay in RAM (--ram-experts-mib -1 maps them all)
+strata-poly: loaded in 4.8 s; 0 of 10496 routed experts in VRAM (0.0 GiB), 16 CPU threads
+strata-poly: 14448 MiB of RAM for the 16.8 GiB of experts outside VRAM; the others come from the file cache when a token needs them (--ram-experts-mib, -1 for all)
+q4-draft-audit 1:13
+q4-draft-audit 1:1719
+q4-draft-audit 1:4325
+q4-draft-audit 1:369
+q4-fused-draft actual_rows=2
+q4-draft-audit 1:369 2:13
+q4-fused-draft actual_rows=2
+q4-draft-audit 1:635 2:1719
+q4-fused-draft actual_rows=2
+q4-draft-audit 1:310 2:4325
+q4-fused-draft actual_rows=2
+q4-draft-audit 1:264 2:369
+q4-fused-draft actual_rows=3
+q4-draft-audit 1:523 2:369 3:13
+q4-fused-draft actual_rows=3
+q4-draft-audit 1:13 2:635 3:1719
+q4-fused-draft actual_rows=3
+q4-draft-audit 1:760 2:310 3:4325
+q4-fused-draft actual_rows=3
+q4-draft-audit 1:3065 2:264 3:369
+q4-fused-draft actual_rows=4
+q4-draft-audit 1:635 2:523 3:369 4:4062
+q4-fused-draft actual_rows=4
+q4-draft-audit 1:310 2:13 3:635 4:374
+q4-fused-draft actual_rows=4
+q4-draft-audit 1:264 2:760 3:310 4:4325
+q4-fused-draft actual_rows=4
+q4-draft-audit 1:2313 2:3065 3:264 4:832
+q4-fused-draft actual_rows=3
+q4-draft-audit 1:198 2:635 3:523
+q4-fused-draft actual_rows=3
+q4-draft-audit 1:1118 2:310 3:13
+q4-fused-draft actual_rows=3
+q4-draft-audit 1:310 2:264 3:760
+check-batch: --batch-mtp: 19 steps, 31 of 46 guesses right
+check-batch: sequence 1: the first 32 of 32 tokens as on its own
+check-batch: sequence 2: the first 24 of 24 tokens as on its own
+check-batch: sequence 3: the first 16 of 16 tokens as on its own
+check-batch: sequence 4: the first 8 of 8 tokens as on its own
+check-batch: 4 prompts read in 1239 ms, 19 steps of 49 tokens in all in 5601 ms

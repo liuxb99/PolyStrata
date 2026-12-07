@@ -1,0 +1,44 @@
+strata-poly: the experts' split is frozen for the engine's whole run (STRATA_FREEZE_EXPERTS): greedy answers are a function of the request alone, and the only cache change after load is the serve VRAM resize
+strata-poly: Qwen4 BasinKV: 11 attn layers, resident 256 tok (2 sink + 10 sparse + 4 local, B=16), cap=8, index=quest (alpha=0.25, beta=0.10), host=q4_0, UVA=on | GPU 2.1 MiB (hot 1.5 + idx 0.4 + meta 0.2), pinned RAM 3.2 MiB
+strata-poly: Qwen4 STRATA_GDN_MMA: prefill through chunked GDN MMA (sigmoid gate)
+strata-poly: 19.1 GiB of RAM free for 16.8 GiB of experts outside VRAM: they do not fit, so the ones used most stay in RAM (--ram-experts-mib -1 maps them all)
+strata-poly: loaded in 4.7 s; 0 of 10496 routed experts in VRAM (0.0 GiB), 16 CPU threads
+strata-poly: 15456 MiB of RAM for the 16.8 GiB of experts outside VRAM; the others come from the file cache when a token needs them (--ram-experts-mib, -1 for all)
+q4-fused-draft actual_rows=4
+q4-draft-audit 1:311 2:311 3:311 4:311
+q4-fused-draft actual_rows=4
+q4-draft-audit 1:2716 2:2716 3:2716 4:2716
+q4-fused-draft actual_rows=4
+q4-draft-audit 1:4062 2:4062 3:4062 4:4062
+q4-fused-draft actual_rows=4
+q4-draft-audit 1:374 2:374 3:374 4:374
+q4-fused-draft actual_rows=4
+q4-draft-audit 1:4325 2:4325 3:4325 4:4325
+q4-fused-draft actual_rows=4
+q4-draft-audit 1:832 2:832 3:832 4:832
+q4-fused-draft actual_rows=4
+q4-draft-audit 1:198 2:198 3:198 4:198
+q4-fused-draft actual_rows=4
+q4-draft-audit 1:2710 2:2710 3:2710 4:2710
+q4-fused-draft actual_rows=4
+q4-draft-audit 1:311 2:311 3:311 4:311
+q4-fused-draft actual_rows=4
+q4-draft-audit 1:2716 2:2716 3:2716 4:2716
+q4-fused-draft actual_rows=4
+q4-draft-audit 1:4062 2:4062 3:4062 4:4062
+q4-fused-draft actual_rows=4
+q4-draft-audit 1:374 2:374 3:374 4:374
+q4-fused-draft actual_rows=4
+q4-draft-audit 1:4325 2:4325 3:4325 4:4325
+q4-fused-draft actual_rows=4
+q4-draft-audit 1:832 2:832 3:832 4:832
+q4-fused-draft actual_rows=4
+q4-draft-audit 1:198 2:198 3:198 4:198
+q4-fused-draft actual_rows=4
+q4-draft-audit 1:2710 2:2710 3:2710 4:2710
+check-batch: --batch-mtp: 16 steps, 64 of 64 guesses right
+check-batch: sequence 1: the first 32 of 32 tokens as on its own
+check-batch: sequence 2: the first 32 of 32 tokens as on its own
+check-batch: sequence 3: the first 32 of 32 tokens as on its own
+check-batch: sequence 4: the first 32 of 32 tokens as on its own
+check-batch: 4 prompts read in 10392 ms, 32 steps of 4 tokens in 3517 ms (36.4 tok/s together)

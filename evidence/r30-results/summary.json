@@ -1,0 +1,38 @@
+[
+  {
+    "fused_wall_s": 24.988,
+    "trace_windows": 19,
+    "passed": true,
+    "serial_attempted": 46,
+    "serial_exit": 0,
+    "fused_calls": 15,
+    "serial_accepted": 31,
+    "prompt": 96,
+    "serial_wall_s": 25.403,
+    "executable_sha256": "6a6ea1327608e26fa6cf4e211f2a7a82d1230746b4209a147fbc731f39085964",
+    "exact_ordered_drafts": true,
+    "fused_attempted": 46,
+    "fused_accepted": 31,
+    "fused_exit": 0,
+    "continuation_step_ms_serial": 5391,
+    "continuation_step_ms_fused": 5601
+  },
+  {
+    "fused_wall_s": 44.954,
+    "trace_windows": 16,
+    "passed": true,
+    "serial_attempted": 64,
+    "serial_exit": 0,
+    "fused_calls": 16,
+    "serial_accepted": 64,
+    "prompt": 300,
+    "serial_wall_s": 44.105,
+    "executable_sha256": "6a6ea1327608e26fa6cf4e211f2a7a82d1230746b4209a147fbc731f39085964",
+    "exact_ordered_drafts": true,
+    "fused_attempted": 64,
+    "fused_accepted": 64,
+    "fused_exit": 0,
+    "continuation_step_ms_serial": 3288,
+    "continuation_step_ms_fused": 3517
+  }
+]

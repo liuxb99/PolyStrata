@@ -50,6 +50,7 @@ protected:
     bool spec_packed() const override;
     void spec_cache_begin() override;
     void spec_cache_end(bool rollback) override;
+    bool draft_residual_many(const int* seqs, const int32_t* tokens, int n, int32_t* guesses) override;
     void on_keep_truncate(int64_t new_pos, int kept, int win) override;
     void on_after_keep(int64_t new_pos) override;
     bool can_record(int n) const override;

@@ -10864,6 +10864,13 @@ void Engine::draft_many(const int* seqs, const int32_t* tokens, int n, int32_t* 
     end_read();
     const int home = bound_;
     if (draft_h_from_residual()) {
+        const auto audit = [&]() {
+            if (!std::getenv("STRATA_Q4_DRAFT_AUDIT") || !spec_packed()) return;
+            std::fprintf(stderr, "q4-draft-audit");
+            for (int i = 0; i < n; ++i) std::fprintf(stderr, " %d:%d", seqs[i], guesses[i]);
+            std::fprintf(stderr, "\n");
+        };
+        if (draft_residual_many(seqs, tokens, n, guesses)) { audit(); return; }
         for (int i = 0; i < n; ++i) {
             hold(seqs[i]);
             guesses[i] = -1;
@@ -10875,6 +10882,7 @@ void Engine::draft_many(const int* seqs, const int32_t* tokens, int n, int32_t* 
             }
         }
         hold(home);
+        audit();
         return;
     }
     const size_t e = (size_t) n_embd_;
