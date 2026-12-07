@@ -1,0 +1,18 @@
+{
+    "tailnet_only_mapping":  true,
+    "context":  4352,
+    "gpu_memory_sample_count":  21,
+    "duration_s":  56.18,
+    "server_and_engine_unchanged":  true,
+    "ipv6_same_node_loaded":  true,
+    "server_exe_sha256":  "879b9ff7ffc580c88966c46ec60ecad4d9866111e40e081f41cada082269f38f",
+    "sample_period_s":  2,
+    "engine_restart_signatures":  0,
+    "gpu_sample_max_mib":  3569,
+    "gpu_board_total_mib":  8188,
+    "gpu_sample_min_mib":  3279,
+    "independent_peer":  "NOT_RUN",
+    "wildcard_listeners":  0,
+    "kv":  "q4_0",
+    "reboot":  "NOT_RUN"
+}

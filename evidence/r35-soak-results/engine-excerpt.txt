@@ -1,0 +1,2 @@
+strata-poly: Qwen4 BasinKV: 11 attn layers, resident 256 tok (2 sink + 10 sparse + 4 local, B=16), cap=8, index=quest (alpha=0.25, beta=0.10), host=q4_0, UVA=on | GPU 4.8 MiB (hot 1.5 + idx 3.0 + meta 0.2), pinned RAM 27.0 MiB
+strata serve: prompt 4062 tokens = 0 reused + 4062 read in 19585 ms (207.4 tok/s), 5 generated in 968 ms (5.2 tok/s), drafts accepted 2 of 2
