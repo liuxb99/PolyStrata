@@ -2955,6 +2955,19 @@ void Engine::fill_expert_cache() {
         for (const Cand& c : cands) all += c.bytes;
     }
 
+    if (expert_budget_mib_ >= 0) {
+        // Freeze a priority prefix whose slot payload fits a byte budget.
+        // CUDA's VMM alignment and the other engine buffers are separate.
+        const size_t cap = (size_t) expert_budget_mib_ << 20;
+        size_t n = 0;
+        all = 0;
+        for (const Cand& c : cands) {
+            if (c.bytes > cap - all) break;
+            all += c.bytes;
+            ++n;
+        }
+        cands.resize(n);
+    }
     n_trade_ = (int) sizes.size();
     if (claim_later) {
         // What the engine can use is every expert's slot, the attention caches' whole address range and 512 MiB for the
@@ -3013,7 +3026,11 @@ void Engine::fill_expert_cache() {
     }
 #endif
     if (expert_cap_ > 0 && arena < all) short_of(arena, all);
-    if (arena == 0) return;
+    if (arena == 0) {
+        if (expert_budget_mib_ >= 0)
+            std::fprintf(stderr, "strata-poly: expert budget %d MiB: 0 slot bytes, 0 experts\n", expert_budget_mib_);
+        return;
+    }
     if (vmm_) {   // in pieces, so that it can give some up to the attention caches (shrink_cache()) and grow
 #ifdef STRATA_VMM_EQUAL_PIECES
         // with equal pieces, a whole number of kArenaPiece, so that its pieces can all be of that size (vmm_map())
@@ -3132,7 +3149,7 @@ void Engine::fill_expert_cache() {
     // STRATA_GPU_EXPERTS: which experts the cache holds, an FNV-style hash of its (layer, expert) pairs (FNV-1a's
     // constants, one 32-bit value a step).  Only there is the set fixed for the run; experts of several sizes are
     // taken past one that does not fit, so two runs can cache as many experts but not the same ones.  (N = 0: above.)
-    if (expert_cap_ > 0) {
+    if (expert_cap_ > 0 || expert_budget_mib_ >= 0) {
         uint64_t h = 14695981039346656037ULL;
         int n = 0;
         for (size_t il = 0; il < layers_.size(); ++il)
@@ -3142,6 +3159,9 @@ void Engine::fill_expert_cache() {
                     ++n;
                 }
         std::fprintf(stderr, "strata-poly: cache set %d experts fnv %016llx\n", n, (unsigned long long) h);
+        if (expert_budget_mib_ >= 0)
+            std::fprintf(stderr, "strata-poly: expert budget %d MiB: %zu slot bytes, %d experts\n",
+                         expert_budget_mib_, exp_at_, n);
     }
 #if defined(STRATA_GPU_METAL)
     if (opt_.metal_balanced) {
@@ -3233,7 +3253,7 @@ void Engine::resize_card_cache(int mib) {
     if (!opt_.gpu_experts || n_moe_ == 0) return;
     // As shrink_cache(): a frozen answer's cache does not change under it (the vram API resizes between
     // requests; unfreeze_experts() ends the freeze before one begins).  STRATA_GPU_EXPERTS holds it for the run.
-    if (freeze_experts_ || expert_cap_ >= 0) return;
+    if (freeze_experts_ || expert_cap_ >= 0 || expert_budget_mib_ >= 0) return;
     OnCard here(device_, split_);
 #if defined(STRATA_GPU_METAL)
     // Every Metal graph retains its indirect resources, including in the legacy memory mode.
@@ -3658,6 +3678,9 @@ size_t Engine::other_rows() const {
 // written (follow()), in place of a wait here: 57 ms for the 148 experts Gemma 4 lent a read's staging buffer.
 // Options::lock_experts: an expert that comes back this way keeps its slot in the mirror (refills_mirror()).
 int Engine::grow_cache(size_t bytes, bool later) {
+    // Unlike the default adaptive cache, the byte-limited policy must never
+    // turn later KV/staging VRAM reclamation into more expert slots.
+    if (expert_budget_mib_ >= 0) return 0;
     if (!vmm_ || !exp_) return 0;
     // As shrink_cache(): a frozen answer's cache does not change under it.
     if (freeze_experts_) return 0;
@@ -4223,7 +4246,24 @@ void Engine::load(const Options& o) {
     // records more launches) cache different numbers of experts, and their sums differ wherever the split does; with
     // the same N (and the same --expert-profile, or none) they hold the same set, so that their logits can be
     // compared byte for byte.  An N the card cannot hold is an error, not a smaller set.
-    if (const char* v = std::getenv("STRATA_GPU_EXPERTS"); v && *v) {
+    const char* budget = std::getenv("STRATA_GPU_EXPERT_BUDGET_MIB");
+    if (budget && *budget) {
+        const char* exact = std::getenv("STRATA_GPU_EXPERTS");
+        if (exact && *exact)
+            throw std::runtime_error("STRATA_GPU_EXPERT_BUDGET_MIB and STRATA_GPU_EXPERTS are mutually exclusive");
+        char* end = nullptr;
+        const long mib = std::strtol(budget, &end, 10);
+        if (budget[0] < '0' || budget[0] > '9' || *end || mib < 0 || mib > 65536)
+            throw std::runtime_error("STRATA_GPU_EXPERT_BUDGET_MIB must be an integer in 0..65536");
+#if defined(STRATA_GPU_METAL)
+        throw std::runtime_error("STRATA_GPU_EXPERT_BUDGET_MIB is a CUDA cache policy");
+#endif
+        if (split_ || opt_.expert_gpu >= 0)
+            throw std::runtime_error("STRATA_GPU_EXPERT_BUDGET_MIB requires one CUDA card");
+        expert_budget_mib_ = (int) mib;
+        freeze_experts_ = freeze_experts_asked_ = true;
+        opt_.expert_swaps = 0;
+    } else if (const char* v = std::getenv("STRATA_GPU_EXPERTS"); v && *v) {
         char* end = nullptr;
         const long n = std::strtol(v, &end, 10);
         if (*end || n < 0 || n > (1L << 24))
@@ -5149,7 +5189,7 @@ void Engine::reset() {
 // which the operator's VRAM resize makes between requests; after it, unfreeze stays off and the
 // cache is as the resize left it for every request after.
 void Engine::unfreeze_experts() {
-    freeze_experts_ = expert_cap_ >= 0;   // STRATA_GPU_EXPERTS: frozen for the whole run
+    freeze_experts_ = expert_cap_ >= 0 || expert_budget_mib_ >= 0;   // fixed policies stay frozen
     if (next_) next_->unfreeze_experts();
 }
 
