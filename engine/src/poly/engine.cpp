@@ -10118,7 +10118,7 @@ void Engine::run(const int32_t* tokens, int n) {
 void Engine::step(const int* seqs, const int32_t* tokens, int n) { step(seqs, tokens, n, nullptr); }
 
 bool Engine::steps_guesses() const {
-    return opt_.batch_mtp && draft_ && !draft_h_from_residual() && step_h_ && !block_guess_ && !next_ && !pass_ &&
+    return opt_.batch_mtp && draft_ && (!draft_h_from_residual() || opt_.basinkv) && step_h_ && !block_guess_ && !next_ && !pass_ &&
            batch_heads() && (rec_n_ == 0 || (rows_snaps() && step_snap_));
 }
 
@@ -10283,8 +10283,8 @@ void Engine::step(const int* seqs, const int32_t* tokens, int n, const int32_t* 
         if (guesses)
             for (int i = r0, j = 0; i < r0 + m; ++i, ++j) {
                 if (i > r0 && rseq[(size_t) i] != rseq[(size_t) i - 1]) j = 0;
-                ck(cudaMemcpyAsync(seq_state(rseq[(size_t) i], hn_) + (size_t) (1 + j) * e_row,
-                                   xn_ + (size_t) (i - r0) * e_row, e_row * sizeof(float), cudaMemcpyDeviceToDevice,
+                ck(cudaMemcpyAsync(seq_state(rseq[(size_t) i], hn_) + (size_t) (1 + j) * draft_h_floats(),
+                                   (draft_h_from_residual() ? r_ : xn_) + (size_t) (i - r0) * draft_h_floats(), (size_t) draft_h_floats() * sizeof(float), cudaMemcpyDeviceToDevice,
                                    cs(st_)),
                    "step");
             }
@@ -10623,6 +10623,26 @@ void Engine::keep_step(const int* kept) {
     OnCard here(device_, split_);
     const int home = bound_;
     const size_t e = (size_t) n_embd_;
+    if (draft_h_from_residual()) {
+        for (size_t i = 0; i < step_seqs_.size(); ++i) {
+            const int k = kept[i], m = step_rows_[i];
+            if (k < 1 || k > m) throw std::logic_error("invalid kept rows");
+            hold(step_seqs_[i]);
+            if (k < m) {
+                if (rec_n_ > 0) ck(cudaMemcpyAsync(state_, step_snap_ + size_t(step_seqs_[i])*rec_n_, rec_n_*sizeof(float), cudaMemcpyDeviceToDevice, cs(st_)), "keep_step residual");
+                on_keep_truncate(pos_ + k, k, m);
+            }
+            const int32_t* t = step_tok_.data() + 2*i;
+            draft_rows(t, ahead_pos_ == pos_ && t[0] == ahead_tok_ ? 1 : 0, k);
+            on_after_keep(pos_ + k);
+            pos_ += k;
+            ahead_pos_ = -1;
+            stats_.tokens += k;
+        }
+        step_seqs_.clear();
+        hold(home);
+        return;
+    }
     // The draft block's rows of the kept tokens, every sequence's in one pass: token j at the sequence's position
     // + j, with the model's output for the token before it (hn_'s row j).  draft() wrote the first token's already
     // where it guessed from it.
@@ -10726,6 +10746,18 @@ void Engine::draft_many(const int* seqs, const int32_t* tokens, int n, int32_t* 
     OnCard here(device_, split_);
     end_read();
     const int home = bound_;
+    if (draft_h_from_residual()) {
+        for (int i = 0; i < n; ++i) {
+            hold(seqs[i]);
+            guesses[i] = -1;
+            if (pos_ + 2 <= opt_.max_context && (!opt_.basinkv || pos_ + 2 <= opt_.basinkv_resident)) {
+                float prob = 0;
+                guesses[i] = draft(tokens[i], 0, &prob);
+            }
+        }
+        hold(home);
+        return;
+    }
     const size_t e = (size_t) n_embd_;
     // a sequence with no room for its token and a guess after it gets no guess
     std::vector<Row> rows;
