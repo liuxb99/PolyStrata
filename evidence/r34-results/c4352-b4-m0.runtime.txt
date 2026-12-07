@@ -1,0 +1,22 @@
+strata-poly: Qwen4 BasinKV: 11 attn layers, resident 256 tok (2 sink + 10 sparse + 4 local, B=16), cap=8, index=quest (alpha=0.25, beta=0.10), host=q4_0, UVA=on | GPU 4.8 MiB (hot 1.5 + idx 3.0 + meta 0.2), pinned RAM 27.0 MiB
+q4-draft-audit 1:4062 2:4062 3:4062 4:4062
+q4-draft-audit 1:374 2:374 3:374 4:374
+q4-draft-audit 1:4325 2:4325 3:4325 4:4325
+q4-draft-audit 1:832 2:832 3:832 4:832
+q4-draft-audit 1:198 2:198 3:198 4:198
+q4-draft-audit 1:2710 2:2710 3:2710 4:2710
+q4-draft-audit 1:311 2:311 3:311 4:311
+q4-draft-audit 1:2716 2:2716 3:2716 4:2716
+q4-draft-audit 1:4062 2:4062 3:4062 4:4062
+q4-draft-audit 1:374 2:374 3:374 4:374
+q4-draft-audit 1:4325 2:4325 3:4325 4:4325
+q4-draft-audit 1:832 2:832 3:832 4:832
+q4-draft-audit 1:198 2:198 3:198 4:198
+q4-draft-audit 1:2710 2:2710 3:2710 4:2710
+q4-draft-audit 1:311 2:311 3:311 4:311
+q4-draft-audit 1:2716 2:2716 3:2716 4:2716
+check-batch: sequence 1: the first 32 of 32 tokens as on its own
+check-batch: sequence 2: the first 32 of 32 tokens as on its own
+check-batch: sequence 3: the first 32 of 32 tokens as on its own
+check-batch: sequence 4: the first 32 of 32 tokens as on its own
+check-batch: 4 prompts read in 82559 ms, 32 steps of 4 tokens in 4225 ms (30.3 tok/s together)

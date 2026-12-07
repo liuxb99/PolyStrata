@@ -2537,6 +2537,16 @@ struct LayerState {
     int32_t checkpoint_len = 0, checkpoint_flushed = 0;
     int64_t checkpoint_step = 0;
     bool checkpoint_active = false;
+    bool checkpoint_sparse = false;
+    std::vector<int32_t> checkpoint_blocks;
+    size_t checkpoint_bytes = 0;
+    void checkpoint_save(void* ptr, size_t n) {
+        if (!ptr || !n) return;
+        SavedBytes v{ptr, std::vector<uint8_t>(n)};
+        bck(cudaMemcpy(v.bytes.data(), ptr, n, cudaMemcpyDeviceToHost), "checkpoint bytes");
+        checkpoint.push_back(std::move(v));
+        checkpoint_bytes += n;
+    }
 
     int32_t seq_len            = 0;
     int32_t flushed_blks       = 0;
@@ -2609,11 +2619,43 @@ struct BasinKvPool::Impl {
         st.flushed_blks = full_blks;
     }
 
+    // Only mapped packed backing and its Quest index are journaled. Resident,
+    // page tables and transfer state retain the full R26 snapshot.
+    void journal_packed_blocks(LayerState& st, int32_t first, int32_t n,
+                               cudaStream_t stream) {
+        if (!st.checkpoint_active || !st.checkpoint_sparse) return;
+        const int32_t M = cfg.max_blocks();
+        if (first < 0 || n < 0 || first > M || n > M - first)
+            throw std::out_of_range("packed checkpoint block range");
+        const size_t D = cfg.head_dim;
+        const size_t bytes = size_t(cfg.block_size) * (D / 32) * sizeof(BasinQ4Blk);
+        bool synced = false;
+        for (int32_t b = first; b < first + n; ++b) {
+            if (std::find(st.checkpoint_blocks.begin(), st.checkpoint_blocks.end(), b) !=
+                st.checkpoint_blocks.end()) continue;
+            if (!synced) {
+                bck(cudaStreamSynchronize(stream), "packed checkpoint first-write sync");
+                synced = true;
+            }
+            for (int32_t h = 0; h < cfg.n_head_kv; ++h) {
+                const size_t i = size_t(h) * M + b;
+                st.checkpoint_save(st.dev_host_k_i8 + i * bytes, bytes);
+                st.checkpoint_save(st.dev_host_v_i8 + i * bytes, bytes);
+                st.checkpoint_save(st.idx_k_min + i * D, D);
+                st.checkpoint_save(st.idx_k_max + i * D, D);
+                st.checkpoint_save(st.idx_smin + i, sizeof(float));
+                st.checkpoint_save(st.idx_smax + i, sizeof(float));
+            }
+            st.checkpoint_blocks.push_back(b);
+        }
+    }
+
     void launch_flush_rotate_seal(LayerState& st, int32_t cpu_M, int32_t cpu_dst_blk,
                                   int8_t* ck, int8_t* cv, float* csk, float* csv,
                                   int32_t static_pos, int64_t step,
                                   const long long* d_pos_ptr, const int32_t* d_seq_len_ptr,
                                   const int64_t* d_step_ptr, cudaStream_t stream) {
+        journal_packed_blocks(st, cpu_dst_blk, 1, stream);
         const unsigned grid = static_cast<unsigned>(cfg.n_head_kv);
         const bool is_sphere = cfg.index_mode == BasinIndexMode::kSphereInt4;
         const bool is_wht4   = cfg.host_quant == BasinHostQuant::kWhtInt4;
@@ -2819,6 +2861,7 @@ struct BasinKvPool::Impl {
     void launch_seal_prefill_blocks(LayerState& st, const float* k_f32, const float* v_f32,
                                     int32_t blk0, int32_t n_blks, int32_t in_tok_offset, cudaStream_t stream) {
         if (n_blks <= 0) return;
+        journal_packed_blocks(st, blk0, n_blks, stream);
         if (cfg.host_quant == BasinHostQuant::kPackedQ4) {
             const dim3 qgrid(static_cast<unsigned>(n_blks), static_cast<unsigned>(cfg.n_head_kv));
             prefill_seal_full_blocks_q4_kernel<<<qgrid, 256, 2 * cfg.head_dim * sizeof(float), stream>>>(
@@ -2895,6 +2938,7 @@ struct BasinKvPool::Impl {
     }
 
     void launch_seal_hot_slot(LayerState& st, int32_t src_slot, int32_t blk, cudaStream_t stream) {
+        journal_packed_blocks(st, blk, 1, stream);
         if (cfg.host_quant == BasinHostQuant::kPackedQ4) {
             seal_hot_slot_block_q4_kernel<<<static_cast<unsigned>(cfg.n_head_kv), 256, 2 * cfg.head_dim * sizeof(float), stream>>>(
                 reinterpret_cast<const BasinQ4Blk*>(st.hot_k), reinterpret_cast<const BasinQ4Blk*>(st.hot_v),
@@ -3542,21 +3586,25 @@ void BasinKvPool::checkpoint_layer(int32_t layer, void* stream) {
     const auto& c = impl_->cfg;
     const size_t H=c.n_head_kv, D=c.head_dim, W=c.resident_blocks(), M=c.max_blocks(), B=c.block_size;
     const size_t C=std::max<int32_t>(c.transfer_cap,kMaxTransferCap);
-    auto save = [&](void* ptr, size_t n) {
-        if (!ptr || !n) return;
-        LayerState::SavedBytes v{ptr, std::vector<uint8_t>(n)};
-        bck(cudaMemcpy(v.bytes.data(), ptr, n, cudaMemcpyDeviceToHost), "checkpoint bytes");
-        st.checkpoint.push_back(std::move(v));
-    };
+    const char* sparse = std::getenv("STRATA_Q4_SPARSE_CHECKPOINT");
+    st.checkpoint_sparse = sparse && std::strcmp(sparse, "1") == 0 &&
+        impl_->use_uva && st.dev_host_k_i8 && st.dev_host_v_i8 &&
+        st.idx_k_min && st.idx_k_max && st.idx_smin && st.idx_smax &&
+        c.index_mode != BasinIndexMode::kSphereInt4;
+    auto save = [&](void* ptr, size_t n) { st.checkpoint_save(ptr, n); };
     st.checkpoint.clear();
+    st.checkpoint_blocks.clear();
+    st.checkpoint_bytes = 0;
     try {
-        save(st.dev_host_k_i8,H*M*B*(D/32)*18);
-        save(st.dev_host_v_i8,H*M*B*(D/32)*18);
+        if (!st.checkpoint_sparse) {
+            save(st.dev_host_k_i8,H*M*B*(D/32)*18);
+            save(st.dev_host_v_i8,H*M*B*(D/32)*18);
+            save(st.idx_k_min,H*M*D); save(st.idx_k_max,H*M*D);
+            save(st.idx_smin,H*M*4); save(st.idx_smax,H*M*4);
+        }
         save(st.hot_k,W*B*H*(D/32)*18); save(st.hot_v,W*B*H*(D/32)*18);
         save(st.gpu_to_cpu,H*W*4); save(st.cpu_to_gpu,H*M*4);
         save(st.last_selected_step,H*W*8);
-        save(st.idx_k_min,H*M*D); save(st.idx_k_max,H*M*D);
-        save(st.idx_smin,H*M*4); save(st.idx_smax,H*M*4);
         save(st.tail_k_min,H*D*4); save(st.tail_k_max,H*D*4);
         save(st.sphere_packed,H*M*D/2); save(st.sphere_scale,H*M*4);
         save(st.sphere_radii,H*M*2*sizeof(half));
@@ -3572,7 +3620,11 @@ void BasinKvPool::checkpoint_layer(int32_t layer, void* stream) {
 void BasinKvPool::commit_layer(int32_t layer) {
     impl_->validate_layer(layer);
     auto& st=impl_->layers[static_cast<size_t>(layer)];
-    st.checkpoint.clear(); st.checkpoint_active=false;
+    if (st.checkpoint_active && std::getenv("STRATA_Q4_CHECKPOINT_AUDIT"))
+        std::fprintf(stderr, "q4-transaction sparse=%d layer=%d bytes=%zu journal_blocks=%zu\n",
+            int(st.checkpoint_sparse), int(layer), st.checkpoint_bytes, st.checkpoint_blocks.size());
+    st.checkpoint.clear(); st.checkpoint_blocks.clear();
+    st.checkpoint_active=false; st.checkpoint_sparse=false;
 }
 
 void BasinKvPool::rollback_layer(int32_t layer, void* stream) {

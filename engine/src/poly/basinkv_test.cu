@@ -1091,6 +1091,35 @@ void test_packed_roundtrip() {
     expect_true(pool.seq_len(0)==n,"rollback length");
     pool.export_rows_packed(0,0,n,k2.data(),v2.data());
     expect_true(k==k2 && v==v2,"checkpoint rollback byte parity");
+
+    // Truncate and overwrite already-sealed blocks (not just new capacity),
+    // revisit the same block, then require both page tables and Quest bytes.
+    std::vector<int32_t> g0,c0,g1,c1;
+    std::vector<int8_t> lo0,hi0,lo1,hi1;
+    std::vector<float> sl0,sh0,sl1,sh1;
+    pool.read_page_tables(0,g0,c0);
+    pool.read_quest_index(0,lo0,hi0,sl0,sh0);
+    pool.checkpoint_layer(0);
+    pool.truncate_layer(0,384);
+    pool.append_decode_token_f32(0,d,d,384);
+    pool.append_prefill_chunk_f32(0,d,d,385,31);
+    pool.truncate_layer(0,387);
+    pool.append_prefill_chunk_f32(0,d+17*stride,d+19*stride,387,34);
+    pool.rollback_layer(0);
+    pool.read_page_tables(0,g1,c1);
+    pool.read_quest_index(0,lo1,hi1,sl1,sh1);
+    expect_true(g0==g1 && c0==c1,"checkpoint page tables");
+    expect_true(lo0==lo1 && hi0==hi1 && sl0.size()==sl1.size() && sh0.size()==sh1.size() && std::memcmp(sl0.data(),sl1.data(),sl0.size()*sizeof(float))==0 && std::memcmp(sh0.data(),sh1.data(),sh0.size()*sizeof(float))==0,"checkpoint Quest bytes");
+    pool.export_rows_packed(0,0,n,k2.data(),v2.data());
+    expect_true(k==k2 && v==v2,"checkpoint restores overwritten packed history");
+
+    // The lazy boundary seal must be journaled even when triggered by a read.
+    for(int j=n;j<416;++j) pool.append_decode_token_f32(0,d,d,j);
+    pool.checkpoint_layer(0);
+    pool.append_decode_token_f32(0,d,d,416);
+    pool.rollback_layer(0);
+    expect_true(pool.seq_len(0)==416,"checkpoint restores pending-seal length");
+    pool.truncate_layer(0,n);
     pool.checkpoint_layer(0);
     pool.append_prefill_chunk_f32(0,d,d,n,32);
     pool.commit_layer(0);

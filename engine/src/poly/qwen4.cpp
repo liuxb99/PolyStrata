@@ -2262,6 +2262,9 @@ void Qwen4::on_after_keep(int64_t new_pos) {
 
 bool Qwen4::can_record(int n) const {
     if (!basinkv_on()) return true;
+    // Dynamic cache graph writes cannot enter the host first-write journal.
+    const char* sparse = std::getenv("STRATA_Q4_SPARSE_CHECKPOINT");
+    if (spec_packed() && sparse && sparse[0] == '1' && !sparse[1]) return false;
     return opt_.batch == 0 && n == 1 && basinkv_ && basin_for(bound())->is_using_uva();
 }
 
