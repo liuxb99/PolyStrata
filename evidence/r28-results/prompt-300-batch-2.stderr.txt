@@ -1,0 +1,10 @@
+strata-poly: the experts' split is frozen for the engine's whole run (STRATA_FREEZE_EXPERTS): greedy answers are a function of the request alone, and the only cache change after load is the serve VRAM resize
+strata-poly: Qwen4 BasinKV: 11 attn layers, resident 256 tok (2 sink + 10 sparse + 4 local, B=16), cap=8, index=quest (alpha=0.25, beta=0.10), host=q4_0, UVA=on | GPU 2.0 MiB (hot 1.5 + idx 0.3 + meta 0.2), pinned RAM 2.3 MiB
+strata-poly: Qwen4 STRATA_GDN_MMA: prefill through chunked GDN MMA (sigmoid gate)
+strata-poly: 17.0 GiB of RAM free for 16.8 GiB of experts outside VRAM: they do not fit, so the ones used most stay in RAM (--ram-experts-mib -1 maps them all)
+strata-poly: loaded in 4.7 s; 0 of 10496 routed experts in VRAM (0.0 GiB), 16 CPU threads
+strata-poly: 13340 MiB of RAM for the 16.8 GiB of experts outside VRAM; the others come from the file cache when a token needs them (--ram-experts-mib, -1 for all)
+check-batch: --batch-mtp: 16 steps, 32 of 32 guesses right
+check-batch: sequence 1: the first 32 of 32 tokens as on its own
+check-batch: sequence 2: the first 32 of 32 tokens as on its own
+check-batch: 2 prompts read in 5493 ms, 32 steps of 2 tokens in 2116 ms (30.2 tok/s together)

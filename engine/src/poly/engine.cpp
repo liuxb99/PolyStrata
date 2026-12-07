@@ -10856,6 +10856,7 @@ void Engine::draft_rows_of(const Row* rows, const int32_t* tokens, int n, Likeli
 }
 
 void Engine::draft_many(const int* seqs, const int32_t* tokens, int n, int32_t* guesses) {
+    spec_healthy();
     if (!steps_guesses() || !step_h_ || n < 1 || n > opt_.batch + 1)
         throw std::logic_error("draft_many: guesses need --batch-mtp and a draft block");
     if (!step_seqs_.empty()) throw std::logic_error("draft_many: the rows of the step before are not kept yet");
@@ -10866,7 +10867,9 @@ void Engine::draft_many(const int* seqs, const int32_t* tokens, int n, int32_t* 
         for (int i = 0; i < n; ++i) {
             hold(seqs[i]);
             guesses[i] = -1;
-            if (pos_ + 2 <= opt_.max_context && (!opt_.basinkv || pos_ + 2 <= opt_.basinkv_resident)) {
+            // Only the packed Qwen4 transaction can roll back evicted resident rows.
+            const bool safe = !opt_.basinkv || spec_packed() || pos_ + 2 <= opt_.basinkv_resident;
+            if (pos_ + 2 <= opt_.max_context && safe) {
                 float prob = 0;
                 guesses[i] = draft(tokens[i], 0, &prob);
             }
@@ -10965,6 +10968,7 @@ void Engine::carry_in(int64_t from, int n) {
 }
 
 void Engine::eval(const int32_t* tokens, int n, bool want_logits) {
+    spec_healthy();
     const bool picks = !next_ && std::exchange(eval_picks_, false) && want_logits && n == 1 && d_picks_;
     OnCard here(device_, split_);
     struct WantsLogits {

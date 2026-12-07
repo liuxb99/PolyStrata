@@ -2018,6 +2018,89 @@ int once(Session& ss, const std::vector<int32_t>& ids, const Pictures& pictures,
     return 0;
 }
 
+
+// Direct transaction probe. Tokens are deliberately forced so every keep pattern
+// runs independently of the model's natural draft acceptance rate.
+int check_packed_spec(Engine& e, const std::vector<int32_t>& source) {
+    if (source.empty() || e.max_window() < 4 || e.max_context() < 260 || !e.steps_guesses())
+        throw std::logic_error("--check-packed-spec needs tokens, --window 4, --batch 2 --batch-mtp and max-context >= 260");
+    const auto tok = [&](size_t i) { return source[i % source.size()]; };
+    const std::array<int32_t,4> w{tok(0),tok(1),tok(2),tok(3)};
+    const int32_t next[2]{tok(4),tok(5)};
+    const int spec_seq[2]{0,1};
+    const auto init = [&](int seq,int n) {
+        e.bind(seq);
+        e.reset();
+        std::vector<int32_t> prompt(n);
+        for (int i=0; i<n; ++i) prompt[i]=tok(i+seq);
+        for (int i=0; i<n;) {
+            const int m=std::min(n-i,e.max_rows());
+            e.eval(prompt.data()+i,m,i+m==n);
+            i+=m;
+        }
+        if (e.pos()!=n) throw std::logic_error("wrong prefill position");
+    };
+    const auto score = [&](const float* p) { return std::vector<float>(p,p+e.n_vocab()); };
+    const auto diff = [&](const char* name,const std::vector<float>& a,const float* actual) {
+        double sq=0.0, maximum=0.0;
+        for (size_t i=0;i<a.size();++i) {
+            if (!std::isfinite(actual[i]) || !std::isfinite(a[i])) throw std::runtime_error("non-finite logit");
+            const double d=(double)actual[i]-a[i];
+            maximum=std::max(maximum,std::abs(d)); sq+=d*d;
+        }
+        const auto pick_a=strata::poly::most_likely(a.data(),e.n_vocab());
+        const auto pick_b=strata::poly::most_likely(actual,e.n_vocab());
+        const double rms=std::sqrt(sq/a.size());
+        std::fprintf(stderr,"packed-spec %s max_abs=%.9g rms=%.9g top1=%d/%d\n",name,maximum,rms,pick_a,pick_b);
+        return pick_a==pick_b && maximum<=0.002 && rms<=0.0002;
+    };
+    bool ok=true;
+    // Cover a native B=16 boundary followed immediately by the 256-token resident boundary.
+    for (int kept : {1,2,3,4}) {
+        init(0,255);
+        e.window(w.data(),kept); e.keep(kept); e.eval(next,1,true);
+        const auto control=score(e.logits());
+        init(0,255);
+        e.window(w.data(),4);
+        bool invalid=false;
+        try { e.keep(0); } catch (const std::logic_error&) { invalid=true; }
+        if (!invalid || e.pos()!=255) throw std::logic_error("invalid keep mutated position");
+        e.keep(kept);
+        if (e.pos()!=255+kept) throw std::logic_error("wrong window keep position");
+        e.eval(next,1,true);
+        const std::string name="window-keep-"+std::to_string(kept);
+        ok &= diff(name.c_str(),control,e.logits());
+    }
+    const int32_t first[2]{w[0],w[1]}, mixed_guesses[2]{w[2],w[3]}, accepted[2]{w[2],-1};
+    const int mixed_keep[2]{2,1};
+    const auto replay = [&](const int32_t* guesses) {
+        init(0,255); init(1,239);
+        e.step(spec_seq,first,2,guesses);
+        e.keep_step(mixed_keep);
+        e.bind(0); if (e.pos()!=257) throw std::logic_error("wrong batch accept position");
+        e.bind(1); if (e.pos()!=240) throw std::logic_error("wrong batch reject position");
+        e.step(spec_seq,next,2);
+    };
+    replay(accepted);
+    const auto a=score(e.logits_of(0)), b=score(e.logits_of(1));
+    replay(mixed_guesses);
+    ok &= diff("batch-mixed-seq0",a,e.logits_of(0));
+    ok &= diff("batch-mixed-seq1",b,e.logits_of(1));
+
+    init(0,255);
+    e.eval(next,1,true);
+    const auto before=score(e.logits());
+    init(0,255);
+    auto invalid=w; invalid[2]=e.n_vocab()+1;
+    bool threw=false;
+    try { e.window(invalid.data(),4); } catch (const std::runtime_error&) { threw=true; }
+    if (!threw || e.pos()!=255) throw std::logic_error("failed window could not be retried");
+    e.eval(next,1,true);
+    ok &= diff("invalid-token-window-retry",before,e.logits());
+    std::fprintf(stderr,"packed-spec %s (Q4 transaction probe; top1 + full logits)\n",ok?"PASS":"FAIL");
+    return ok ? 0 : 1;
+}
+
 // --check-batch K: K prompts, the --tokens one without its first 0, 1, ... K-1 tokens, each answered greedily on
 // its own and then all of them together in their own sequences (Engine::step()).  With --check-stagger the
 // sequences differ in all but the model: sequence j's prompt is the first n >> 3 (K - 1 - j) tokens of --tokens' n
@@ -2279,6 +2362,7 @@ void usage() {
                  "                         then together, compared token by token (takes --kv-whole and\n"
                  "                         --cpu-share 0 and freezes the experts' split, so the expert cache stays as\n"
                  "                         it is)\n"
+                 "  --check-packed-spec    test Qwen4 packed-Q4 speculative rollback with forced tokens\n"
                  "  --check-stagger        with --check-batch: prompts of different lengths (the first n >> 3 (K-1-j)\n"
                  "                         tokens), read while the others write, and answers of different lengths\n"
                  "  --eos-ids ID,ID,...    tokens that end a reply (default: the GGUF's eos, eot and eom)\n"
@@ -2386,6 +2470,7 @@ int main(int argc, char** argv) {
     bool want_serve = false;
     long long max_new = 32;
     int top_probs = 0, lookup = 3, image_pad = -1, check = 0;
+    bool packed_spec = false; // --check-packed-spec
     bool stagger = false;   // --check-stagger
     std::string images, pinned, pin_dir;
     std::vector<int32_t> ids, eos, follow;
@@ -2513,6 +2598,7 @@ int main(int argc, char** argv) {
         else if (a == "--batch-mtp") o.batch_mtp = true;
         else if (a == "--check-batch") check = std::atoi(val());
         else if (a == "--check-stagger") stagger = true;
+        else if (a == "--check-packed-spec") packed_spec = true;
         else if (a == "--draft-vocab") o.draft_vocab = std::atoi(val());
         else if (a == "--prompt-batch") o.prompt_batch = std::atoi(val());
         else if (a == "--stage-mib") o.stage_mib = std::atoi(val());
@@ -2686,6 +2772,9 @@ int main(int argc, char** argv) {
             rc = serve(ss);
         } else if ((long long) ids.size() + max_new > engine.max_context()) {
             throw std::runtime_error("the prompt and --max-new together exceed --max-context");
+        } else if (packed_spec) {
+            if (!o.basinkv || o.basinkv_kv_quant != "q4_0") throw std::logic_error("--check-packed-spec needs packed Q4 BasinKV");
+            rc = check_packed_spec(engine, ids);
         } else if (check > 0 && check >= engine.sequences()) {
             // the engine dropped --batch (a model that runs one sequence with these options says why)
             std::fprintf(stderr, "strata-poly: --check-batch %d: the engine runs %d sequences beside the first\n", check,
