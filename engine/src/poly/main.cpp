@@ -1220,9 +1220,15 @@ bool session_file(Session& ss, bool save, const std::string& name, bool batch) {
     return true;
 }
 
-int serve(Session& ss) {
+int serve(Session& ss, const bool packed_q4) {
     Engine& engine = ss.engine;
     std::vector<Slot> slots((size_t) engine.sequences() - 1);
+    // Packed Q4 supports BGEN and batch MTP, but generic BCO layer packs
+    // are not yet validated with BasinKV sequence lengths/append semantics.
+    // Do not advertise or accept co-reads on this layout until they pass.
+    const bool service_co_reads = engine.co_reads() && !packed_q4;
+    if (!slots.empty() && engine.co_reads() && !service_co_reads)
+        std::fprintf(stderr, "strata-poly: packed Q4 service co-reads disabled; batch slots remain enabled\n");
     if (!ss.pinned.empty()) {
         // A file that cannot be used is named and the engine starts without it: the first request that brings the
         // prompt reads it then.
@@ -1239,7 +1245,7 @@ int serve(Session& ss) {
                 engine.max_context(), engine.cached_experts(), (long long) (engine.cached_gib() * 1024.0),
                 engine.threads(), (long long) ss.flags.o.park_mib, ss.flags.o.park_slots, ss.flags.min_free_mib,
                 engine.reserve_mib(), (long long) engine.vram_free_mib(), (int) slots.size(),
-                !slots.empty() && engine.co_reads() ? 1 : 0, (long long) ss.kept.pinned_tokens(), ss.kept.pinned_count());
+                !slots.empty() && service_co_reads ? 1 : 0, (long long) ss.kept.pinned_tokens(), ss.kept.pinned_count());
     std::printf("READY %d stop\n", engine.max_context());
     std::fflush(stdout);
     // READY goes to the server alone: without this line the log of an engine that waits for its first request ends
@@ -1465,6 +1471,7 @@ int serve(Session& ss) {
         }
         if (line.rfind("BYIELD", 0) == 0) continue;
         if (line.rfind("BCO ", 0) == 0) {   // kept for the next BGEN; one it cannot take says nothing
+            if (!service_co_reads) continue;
             CoReq cr;
             char* e1 = nullptr;
             cr.slot = (int) std::strtol(line.c_str() + 4, &e1, 10);
@@ -1812,7 +1819,7 @@ int serve(Session& ss) {
                 ss.co_done = false;
                 int64_t co_rows = n;
                 for (const CoReq& c : co_set) {
-                    if (admit < 0 || !pictures.at.empty() || !engine.co_reads() || c.slot == admit ||
+                    if (admit < 0 || !pictures.at.empty() || !service_co_reads || c.slot == admit ||
                         slots[(size_t) c.slot].active || co_rows + (int64_t) c.ids.size() - 1 > engine.max_read() ||
                         (int64_t) c.ids.size() + 1 > engine.max_context() ||
                         std::any_of(co_used.begin(), co_used.end(), [&](const CoReq* u) { return u->slot == c.slot; }))
@@ -2769,7 +2776,7 @@ int main(int argc, char** argv) {
         ss.pin_dir = pin_dir;
         int rc = 0;
         if (want_serve) {
-            rc = serve(ss);
+            rc = serve(ss, o.basinkv && o.basinkv_kv_quant == "q4_0");
         } else if ((long long) ids.size() + max_new > engine.max_context()) {
             throw std::runtime_error("the prompt and --max-new together exceed --max-context");
         } else if (packed_spec) {

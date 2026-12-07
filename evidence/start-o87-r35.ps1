@@ -1,4 +1,4 @@
-param([ValidateSet(1,4)][int]$Parallel=1,[switch]$Audit)
+param([ValidateSet(1,4)][int]$Parallel=4,[switch]$Audit)
 $ErrorActionPreference='Stop'
 $root='D:\AI-llama-cpp\PolyStrata\rd-q4'
 Set-Location $root
@@ -9,8 +9,9 @@ $ts=(& tailscale serve status|Out-String)
 if($ts -notmatch '8080 \(tailnet only\)' -or $ts -notmatch '127\.0\.0\.1:8080'){throw 'existing private Tailscale mapping not found'}
 $board=& nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits -i 0
 if($LASTEXITCODE -ne 0 -or [int]$board -gt 1800){throw 'GPU busy / not ready'}
-$bin=Join-Path $root 'build-msvc89\strata-poly.exe'
-if((Get-FileHash $bin).Hash.ToLower() -ne '1d9ffde4c113e2ec30b541d41c30010774c3f49d3ddd47b3327404aec84a40a7'){throw 'unverified binary'}
+$bin=Join-Path $root ('build-msvc89\'+$(if($Parallel -eq 4){'strata-poly-r35.exe'}else{'strata-poly.exe'}))
+$sha=if($Parallel -eq 4){'879b9ff7ffc580c88966c46ec60ecad4d9866111e40e081f41cada082269f38f'}else{'1d9ffde4c113e2ec30b541d41c30010774c3f49d3ddd47b3327404aec84a40a7'}
+if((Get-FileHash $bin).Hash.ToLower() -ne $sha){throw 'unverified binary'}
 $priv=Join-Path $env:LOCALAPPDATA 'PolyStrata-O87-private'
 New-Item -Force -ItemType Directory $priv|Out-Null
 $keyfile=Join-Path $priv 'api-key.dpapi'

@@ -1,4 +1,4 @@
-param([ValidateSet(1,4)][int]$Parallel=1)
+param([ValidateSet(1,4)][int]$Parallel=1,[switch]$Long)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $d=Join-Path $env:LOCALAPPDATA 'PolyStrata-O87-private'
@@ -7,6 +7,7 @@ $b=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)
 try {$env:DOT_SMOKE_KEY=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($b)} finally {[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b)}
 $env:DOT_SMOKE_IP=(tailscale ip -4).Trim()
 $env:DOT_SMOKE_PARALLEL=[string]$Parallel
+$env:DOT_SMOKE_LONG=[string][int]$Long.IsPresent
 try {
 @'
 import concurrent.futures, json, os, time, urllib.request, urllib.error
@@ -26,12 +27,13 @@ else:
     raise AssertionError("unauthenticated models request succeeded")
 model = request("/v1/models")["data"][0]["id"]
 questions = ["What is two plus three?", "Name the planet where people live.", "Write the English word for the number seven.", "Name the color of ripe bananas."]
+long = os.environ["DOT_SMOKE_LONG"] == "1"
 expected = [("five","5"),("earth",),("seven","7"),("yellow",)]
 def one(pair):
     i, q = pair
     start = time.monotonic()
     try:
-        a = request("/v1/chat/completions", {"model": model, "messages": [{"role": "user", "content": q + " Answer in one or two words."}], "temperature": 0, "max_tokens": 48, "chat_template_kwargs": {"enable_thinking": False}})
+        a = request("/v1/chat/completions", {"model": model, "messages": [{"role": "user", "content": q + (" Start with the answer, then explain it in three full sentences for a school textbook." if long else " Answer in one or two words.")}], "temperature": 0, "max_tokens": 128 if long else 48, "chat_template_kwargs": {"enable_thinking": False}})
         c = a["choices"][0]
         answer = (c["message"]["content"] or "").strip()
         return {"i":i+1, "answer":answer[:64], "ok": any(s in answer.lower() for s in expected[i]), "tokens":a["usage"]["completion_tokens"], "stop":c["finish_reason"], "seconds":round(time.monotonic()-start,2)}
@@ -44,4 +46,4 @@ print(json.dumps({"transport":"same-node tailnet IPv4","unauth":401,"model":mode
 assert health["loaded"] and all(x["ok"] for x in results)
 '@ | python.exe -
     if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
-} finally {Remove-Item Env:DOT_SMOKE_KEY,Env:DOT_SMOKE_IP,Env:DOT_SMOKE_PARALLEL -ErrorAction SilentlyContinue}
+} finally {Remove-Item Env:DOT_SMOKE_KEY,Env:DOT_SMOKE_IP,Env:DOT_SMOKE_PARALLEL,Env:DOT_SMOKE_LONG -ErrorAction SilentlyContinue}
