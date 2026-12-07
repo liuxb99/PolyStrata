@@ -378,6 +378,8 @@ private:
 
     // Opt-in BasinKV sparse KV-cache offload & lookahead prefetch (--basinkv)
     std::unique_ptr<BasinKvPool> basinkv_;
+    std::vector<std::unique_ptr<BasinKvPool>> basin_extra_;
+    BasinKvPool* basin_for(int seq) const;
     uint16_t* basin_stage_k_ = nullptr;
     uint16_t* basin_stage_v_ = nullptr;
     int basin_stage_rows_ = 0;

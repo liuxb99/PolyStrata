@@ -2575,8 +2575,8 @@ std::unique_ptr<Engine> Engine::open(const Options& o) {
         if (o.kv_format != KvFmt::kFp16 && o.kv_format != KvFmt::kAuto)
             throw std::runtime_error("--basinkv uses its own hot slab and host format; omit --kv (use "
                                      "--basinkv-kv-quant int8|wht_int4|q4_0)");
-        if (o.batch > 0)
-            throw std::runtime_error("--basinkv does not support --batch > 0 in v1");
+        if (o.batch > 0 && !(qwen4 && basinkv_parse_host_quant(o.basinkv_kv_quant) == BasinHostQuant::kPackedQ4))
+            throw std::runtime_error("Basin batch requires Qwen4 packed Q4");
         if (inkling && !o.draft_model.empty())
             throw std::runtime_error("--basinkv does not yet support --draft-model on Inkling 2");
         if (o.basinkv_resident < 256 || (o.basinkv_resident % 256) != 0)
@@ -10212,7 +10212,7 @@ void Engine::step(const int* seqs, const int32_t* tokens, int n, const int32_t* 
     copy2(h_at_, at_, R * 2 * (int) (sizeof(long long) / 4), nullptr, nullptr, 0, st_);
 
     const size_t wn = (size_t) opt_.window, recs = 3 * wn + (size_t) opt_.batch + 1, rec = (size_t) R - 1;
-    const bool replay = opt_.graphs && !opt_.dump && !prompt_scratch_;
+    const bool replay = opt_.graphs && !opt_.basinkv && !opt_.dump && !prompt_scratch_;
     const auto replayed = [&](std::vector<void*>& made, size_t key, auto&& work) -> bool {
         if (made.size() <= key) made.resize(key + 1, nullptr);
         if (!made[key]) made[key] = record(work);
