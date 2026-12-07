@@ -2531,6 +2531,13 @@ struct LayerState {
     cudaEvent_t q_ready_event = nullptr;
     cudaEvent_t ready_event   = nullptr;
 
+    // R26: byte-exact transaction snapshot, kept in host RAM.
+    struct SavedBytes { void* dst; std::vector<uint8_t> bytes; };
+    std::vector<SavedBytes> checkpoint;
+    int32_t checkpoint_len = 0, checkpoint_flushed = 0;
+    int64_t checkpoint_step = 0;
+    bool checkpoint_active = false;
+
     int32_t seq_len            = 0;
     int32_t flushed_blks       = 0;
     int64_t step               = 0;
@@ -3520,6 +3527,66 @@ void BasinKvPool::reset_layer(int32_t layer, void* main_stream) {
 void BasinKvPool::reset_all(void* main_stream) {
     if (!impl_->initialized) return;
     for (int32_t l = 0; l < impl_->cfg.n_layers; ++l) reset_layer(l, main_stream);
+}
+
+void BasinKvPool::checkpoint_layer(int32_t layer, void* stream) {
+    impl_->validate_layer(layer);
+    if (!packed()) throw std::logic_error("checkpoint requires packed Q4");
+    ScopedDevice dev(impl_->cfg.device_id);
+    auto ms = to_stream(stream);
+    auto& st = impl_->layers[static_cast<size_t>(layer)];
+    if (st.checkpoint_active) throw std::logic_error("nested checkpoint");
+    wait_layer_ready(layer, stream);
+    impl_->sync_layer_if_dirty(layer, ms);
+    bck(cudaStreamSynchronize(ms), "checkpoint sync");
+    const auto& c = impl_->cfg;
+    const size_t H=c.n_head_kv, D=c.head_dim, W=c.resident_blocks(), M=c.max_blocks(), B=c.block_size;
+    const size_t C=std::max<int32_t>(c.transfer_cap,kMaxTransferCap);
+    auto save = [&](void* ptr, size_t n) {
+        if (!ptr || !n) return;
+        LayerState::SavedBytes v{ptr, std::vector<uint8_t>(n)};
+        bck(cudaMemcpy(v.bytes.data(), ptr, n, cudaMemcpyDeviceToHost), "checkpoint bytes");
+        st.checkpoint.push_back(std::move(v));
+    };
+    st.checkpoint.clear();
+    try {
+        save(st.dev_host_k_i8,H*M*B*(D/32)*18);
+        save(st.dev_host_v_i8,H*M*B*(D/32)*18);
+        save(st.hot_k,W*B*H*(D/32)*18); save(st.hot_v,W*B*H*(D/32)*18);
+        save(st.gpu_to_cpu,H*W*4); save(st.cpu_to_gpu,H*M*4);
+        save(st.last_selected_step,H*W*8);
+        save(st.idx_k_min,H*M*D); save(st.idx_k_max,H*M*D);
+        save(st.idx_smin,H*M*4); save(st.idx_smax,H*M*4);
+        save(st.tail_k_min,H*D*4); save(st.tail_k_max,H*D*4);
+        save(st.sphere_packed,H*M*D/2); save(st.sphere_scale,H*M*4);
+        save(st.sphere_radii,H*M*2*sizeof(half));
+        save(st.d_seq_len,4); save(st.d_step,8); save(st.d_eff_pos,8);
+        save(st.src_cpu_blocks,H*C*4); save(st.dst_gpu_slots,H*C*4);
+        save(st.admit_valid,H*C); save(st.admitted_counter,8);
+        save(st.q_staging,size_t(c.n_head_q)*D*4);
+        st.checkpoint_len=st.seq_len; st.checkpoint_flushed=st.flushed_blks;
+        st.checkpoint_step=st.step; st.checkpoint_active=true;
+    } catch (...) { st.checkpoint.clear(); throw; }
+}
+
+void BasinKvPool::commit_layer(int32_t layer) {
+    impl_->validate_layer(layer);
+    auto& st=impl_->layers[static_cast<size_t>(layer)];
+    st.checkpoint.clear(); st.checkpoint_active=false;
+}
+
+void BasinKvPool::rollback_layer(int32_t layer, void* stream) {
+    impl_->validate_layer(layer);
+    ScopedDevice dev(impl_->cfg.device_id);
+    auto& st=impl_->layers[static_cast<size_t>(layer)];
+    if (!st.checkpoint_active) throw std::logic_error("missing checkpoint");
+    wait_layer_ready(layer,stream);
+    bck(cudaStreamSynchronize(to_stream(stream)), "rollback sync");
+    for (auto& v:st.checkpoint)
+        bck(cudaMemcpy(v.dst,v.bytes.data(),v.bytes.size(),cudaMemcpyHostToDevice), "rollback bytes");
+    st.seq_len=st.checkpoint_len; st.flushed_blks=st.checkpoint_flushed;
+    st.step=st.checkpoint_step; st.lookahead_pending=false; st.device_state_dirty=false;
+    commit_layer(layer);
 }
 
 void BasinKvPool::truncate_layer(int32_t layer, int32_t new_seq_len, void* main_stream) {

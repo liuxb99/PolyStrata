@@ -1083,6 +1083,18 @@ void test_packed_roundtrip() {
     expect_true(pool.seq_len(0)==n,"packed import length");
     pool.export_rows_packed(0,0,n,k2.data(),v2.data());
     expect_true(k==k2 && v==v2,"packed roundtrip byte parity");
+    std::printf("Test 10: Packed Q4 checkpoint rollback across block boundary...\n");
+    pool.checkpoint_layer(0);
+    pool.append_prefill_chunk_f32(0,d,d,n,32);
+    expect_true(pool.seq_len(0)==n+32,"checkpoint append length");
+    pool.rollback_layer(0);
+    expect_true(pool.seq_len(0)==n,"rollback length");
+    pool.export_rows_packed(0,0,n,k2.data(),v2.data());
+    expect_true(k==k2 && v==v2,"checkpoint rollback byte parity");
+    pool.checkpoint_layer(0);
+    pool.append_prefill_chunk_f32(0,d,d,n,32);
+    pool.commit_layer(0);
+    expect_true(pool.seq_len(0)==n+32,"commit length");
     cudaFree(d);
 }
 int main() {

@@ -175,6 +175,9 @@ public:
     /// and maintains the zero-hole invariant.
     void truncate_all(int32_t new_seq_len, void* main_stream = nullptr);
     void truncate_layer(int32_t layer, int32_t new_seq_len, void* main_stream = nullptr);
+    void checkpoint_layer(int32_t layer, void* stream = nullptr);
+    void commit_layer(int32_t layer);
+    void rollback_layer(int32_t layer, void* stream = nullptr);
 
     /// FP16 NHD `[W * B, H_kv, D]` GPU hot-slab pointers for `layer`.
     uint16_t* hot_k(int32_t layer) const noexcept;
