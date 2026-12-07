@@ -5,6 +5,7 @@
 // Attribution: clean-room strata-poly implementation inspired by BasinKV (Zellige AI, Apache-2.0)
 // and OasisKV (Xiao, Cho, et al., arXiv:2608.08097, 2026).
 #include "basinkv.hpp"
+#include "strata/kernels/kv_q4.hpp"
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -1460,9 +1461,415 @@ __global__ void staged_gather_wht4_kernel(
     }
 }
 
+// ---- 3q. Canonical packed Q4_0 tier kernels ------------------------------------------
+// In Q4_0 host_quant mode the hot slab and the pinned host tier both hold canonical
+// block_q4_0 rows (JB = D/32 blocks per row per head; block (row, h, g) at
+// ((row*H + h)*JB + g)*18B) — there is no FP16 mirror of Q4 data anywhere.
+// Quantization happens exactly once (input FP32 -> canonical block, scale rule
+// bit-identical to store_q4_kernel / kv_q4.hpp); everything after that is a pure
+// block copy: prefill seal -> host tier, decode append -> open slab row,
+// flush/rebuild/gather/materialize -> block copies, seal/reseed derive the quest
+// index by dequantizing the stored blocks, and attention reads the packed blocks
+// directly through Q4KV.packed_q4 (same format as the dense Q4 KV path).
+
+using BasinQ4Blk = strata::kernels::block_q4_0;  // canonical 18-byte block from strata/kernels/kv_q4.hpp
+static_assert(sizeof(BasinQ4Blk) == 18, "basin Q4 block must be the canonical 18-byte block_q4_0");
+
+// Pack one 32-value vector into one canonical block, spreading the 32 values over
+// the warp (lane j -> x[j] & x[j+16]).  Scale tie rule matches store_q4_kernel:
+// absolute max, sign resolved by the positive winner when +max and -max tie.
+__device__ inline void basinq4_pack_warp(const float* __restrict__ x, BasinQ4Blk* __restrict__ blk, int lane) {
+    const float v0 = x[lane & 15];
+    const float v1 = x[(lane & 15) + 16];
+    float amax = fmaxf(fabsf(v0), fabsf(v1));
+#pragma unroll
+    for (int off = 16; off > 0; off >>= 1)
+        amax = fmaxf(amax, __shfl_xor_sync(0xffffffffu, amax, static_cast<unsigned>(off)));
+    const bool has_pos = __any_sync(0xffffffffu, (v0 == amax) || (v1 == amax));
+    const float mval = has_pos ? amax : -amax;
+    const float d = mval / -8.0f;
+    const float id = d != 0.f ? 1.0f / d : 0.f;
+    const half hd = __float2half(d);
+    int q0 = __float2int_rz(v0 * id + 8.5f);
+    int q1 = __float2int_rz(v1 * id + 8.5f);
+    q0 = q0 < 0 ? 0 : (q0 > 15 ? 15 : q0);
+    q1 = q1 < 0 ? 0 : (q1 > 15 ? 15 : q1);
+    if (lane < 16) blk->qs[lane] = static_cast<uint8_t>(q0 | (q1 << 4));
+    if (lane == 0) blk->d = *reinterpret_cast<const uint16_t*>(&hd);
+    __syncwarp();
+}
+
+// Dequantize one stored value (mapping matches packed_kv_value in kv_q4.hpp).
+__device__ inline float basinq4_at(const BasinQ4Blk* __restrict__ p, int64_t i) {
+    const BasinQ4Blk& b = p[i / 32];
+    const int64_t j = i % 32;
+    const unsigned q = b.qs[j % 16];
+    return __half2float(*reinterpret_cast<const half*>(&b.d)) *
+           (static_cast<int>(j < 16 ? (q & 15u) : (q >> 4)) - 8);
+}
+
+// Copy a run of `blocks` canonical blocks.  BasinKV tier layouts put every block
+// boundary on a multiple of 36 bytes, so u32-chunk copies are always 4-aligned.
+__device__ inline void basinq4_copy_run(const BasinQ4Blk* __restrict__ src, BasinQ4Blk* __restrict__ dst,
+                                        int64_t blocks, int lane) {
+    const uint32_t* s4 = reinterpret_cast<const uint32_t*>(src);
+    uint32_t* d4 = reinterpret_cast<uint32_t*>(dst);
+    const int64_t words = (blocks * 18) >> 2;
+    for (int64_t w = lane; w < words; w += 32) d4[w] = s4[w];
+}
+
+// Prefill: quantize full blocks of FP32 NHD input straight into canonical blocks in
+// pinned host KV, then quest-seal the block from the dequantized stored codes.
+__global__ void prefill_seal_full_blocks_q4_kernel(
+    const float* __restrict__ k_in, const float* __restrict__ v_in,  // NHD FP32 [n_tok, H_kv, D]
+    BasinQ4Blk* __restrict__ cpu_k, BasinQ4Blk* __restrict__ cpu_v,   // [H_kv*cpu_M, B, JB]
+    int8_t* __restrict__ idx_k_min, int8_t* __restrict__ idx_k_max,
+    float* __restrict__ idx_smin, float* __restrict__ idx_smax,
+    int32_t H_kv, int32_t M, int32_t cpu_M, int32_t B, int32_t D_runtime,
+    int32_t blk0, int32_t cpu_blk0, int32_t n_blks, int32_t in_tok_offset
+) {
+    const int32_t bi = static_cast<int32_t>(blockIdx.x);
+    const int32_t h  = static_cast<int32_t>(blockIdx.y);
+    if (bi >= n_blks || h >= H_kv) return;
+    const int32_t blk     = blk0 + bi;
+    const int32_t cpu_blk = cpu_blk0 + bi;
+    const int tid = threadIdx.x;
+    const int warp_id = tid >> 5;
+    const int lane = tid & 31;
+    const int32_t D = D_runtime;
+    const int32_t JB = D / 32;
+    const int64_t in_tok_stride = static_cast<int64_t>(H_kv) * D;
+    const int64_t in_blk_base = static_cast<int64_t>(in_tok_offset + bi * B) * in_tok_stride + static_cast<int64_t>(h) * D;
+    const int64_t dst_blk = static_cast<int64_t>(h) * cpu_M + cpu_blk;   // [B, JB] per side
+    const int64_t njobs = static_cast<int64_t>(B) * JB;
+    for (int64_t job = warp_id; job < njobs; job += 8) {
+        const int32_t t = static_cast<int32_t>(job / JB);
+        const int32_t g = static_cast<int32_t>(job - static_cast<int64_t>(t) * JB);
+        const int64_t src_row = in_blk_base + static_cast<int64_t>(t) * in_tok_stride + static_cast<int64_t>(g) * 32;
+        BasinQ4Blk* dk = cpu_k + (dst_blk * B + t) * JB + g;
+        BasinQ4Blk* dv = cpu_v + (dst_blk * B + t) * JB + g;
+        basinq4_pack_warp(k_in + src_row, dk, lane);
+        basinq4_pack_warp(v_in + src_row, dv, lane);
+    }
+    __syncthreads();
+    extern __shared__ float smem_mm[];
+    float* s_min = smem_mm;
+    float* s_max = smem_mm + D;
+    for (int32_t d = tid; d < D; d += 256) {
+        float mn = 0.f, mx = 0.f;
+        for (int32_t t = 0; t < B; ++t) {
+            const float f = basinq4_at(cpu_k + (dst_blk * B + t) * JB, d);
+            if (t == 0) { mn = f; mx = f; }
+            else { mn = fminf(mn, f); mx = fmaxf(mx, f); }
+        }
+        s_min[d] = mn;
+        s_max[d] = mx;
+    }
+    __syncthreads();
+    const int64_t idx_blk = static_cast<int64_t>(h) * M + blk;
+    seal_quest_int8_head(s_min, s_max, idx_k_min + idx_blk * D, idx_k_max + idx_blk * D,
+                         idx_smin + idx_blk, idx_smax + idx_blk, D, warp_id, lane);
+}
+
+// Seal & flush ONE full block sitting in canonical hot-slab rows[src_slot] -> host[host_blk] & index[blk].
+// Pure block copy (hot rows are already canonical) + quest seal from stored codes.
+__global__ void seal_hot_slot_block_q4_kernel(
+    const BasinQ4Blk* __restrict__ hot_k, const BasinQ4Blk* __restrict__ hot_v,
+    BasinQ4Blk* __restrict__ cpu_k, BasinQ4Blk* __restrict__ cpu_v,
+    int8_t* __restrict__ idx_k_min, int8_t* __restrict__ idx_k_max,
+    float* __restrict__ idx_smin, float* __restrict__ idx_smax,
+    int32_t H_kv, int32_t M, int32_t cpu_M, int32_t B, int32_t D_runtime,
+    int32_t src_slot, int32_t blk, int32_t host_blk
+) {
+    const int32_t h = static_cast<int32_t>(blockIdx.x);
+    if (h >= H_kv) return;
+    const int tid = threadIdx.x;
+    const int warp_id = tid >> 5;
+    const int lane = tid & 31;
+    const int32_t D = D_runtime;
+    const int32_t JB = D / 32;
+    const int64_t row_blk_stride = static_cast<int64_t>(H_kv) * JB;
+    const int64_t src_blk0 = static_cast<int64_t>(src_slot) * B * row_blk_stride + static_cast<int64_t>(h) * JB;
+    const int64_t dst_blk  = static_cast<int64_t>(h) * cpu_M + host_blk;
+    for (int32_t t = warp_id; t < B; t += 8) {
+        basinq4_copy_run(hot_k + (src_blk0 + static_cast<int64_t>(t) * row_blk_stride),
+                         cpu_k + (dst_blk * B + t) * JB, JB, lane);
+        basinq4_copy_run(hot_v + (src_blk0 + static_cast<int64_t>(t) * row_blk_stride),
+                         cpu_v + (dst_blk * B + t) * JB, JB, lane);
+    }
+    __syncthreads();
+    extern __shared__ float smem_mm[];
+    float* s_min = smem_mm;
+    float* s_max = smem_mm + D;
+    for (int32_t d = tid; d < D; d += 256) {
+        float mn = 0.f, mx = 0.f;
+        for (int32_t t = 0; t < B; ++t) {
+            const float f = basinq4_at(hot_k + (src_blk0 + static_cast<int64_t>(t) * row_blk_stride), d);
+            if (t == 0) { mn = f; mx = f; }
+            else { mn = fminf(mn, f); mx = fmaxf(mx, f); }
+        }
+        s_min[d] = mn;
+        s_max[d] = mx;
+    }
+    __syncthreads();
+    const int64_t idx_blk = static_cast<int64_t>(h) * M + blk;
+    seal_quest_int8_head(s_min, s_max, idx_k_min + idx_blk * D, idx_k_max + idx_blk * D,
+                         idx_smin + idx_blk, idx_smax + idx_blk, D, warp_id, lane);
+}
+
+// Decode append in Q4 mode: quantize the new token's FP32 K/V straight into the open
+// slab row (canonical blocks), update open-tail FP32 extrema from the DEQUANTIZED
+// stored values (what attention will see), rebind on off == 0.  Graph-safe.
+__global__ void append_decode_token_q4_kernel(
+    BasinQ4Blk* __restrict__ hot_k, BasinQ4Blk* __restrict__ hot_v,
+    float* __restrict__ tail_k_min, float* __restrict__ tail_k_max,
+    int32_t* __restrict__ gpu_to_cpu, int32_t* __restrict__ cpu_to_gpu,
+    int64_t* __restrict__ last_selected_step,
+    const float* __restrict__ k_new, const float* __restrict__ v_new,
+    const long long* __restrict__ d_pos_ptr,
+    int32_t* __restrict__ d_seq_len, const int64_t* __restrict__ d_step_ptr,
+    long long* __restrict__ d_eff_pos,
+    int32_t static_pos, int64_t static_step,
+    int32_t H_kv, int32_t W, int32_t M, int32_t B, int32_t D, int32_t max_seq_len
+) {
+    int32_t pos = static_pos;
+    if (d_pos_ptr != nullptr) pos = static_cast<int32_t>(*d_pos_ptr);
+    else if (static_pos < 0 && d_seq_len != nullptr) pos = *d_seq_len;
+    if (pos < 0 || pos >= max_seq_len) return;
+    int64_t step = (d_step_ptr != nullptr) ? (*d_step_ptr) : static_step;
+
+    const int32_t blk = pos / B;
+    const int32_t off = pos - blk * B;
+    const int32_t dst_slot = (blk < W) ? blk : (W - 1);
+    const int32_t dst_row  = dst_slot * B + off;
+    const int32_t JB = D / 32;
+    const int warp_id = threadIdx.x >> 5;
+    const int lane = threadIdx.x & 31;
+
+    const int32_t njobs = H_kv * JB;
+    for (int32_t job = warp_id; job < njobs; job += 8) {
+        const int32_t h = job / JB;
+        const int32_t g = job - h * JB;
+        BasinQ4Blk* dk = hot_k + (static_cast<int64_t>(dst_row) * H_kv + h) * JB + g;
+        BasinQ4Blk* dv = hot_v + (static_cast<int64_t>(dst_row) * H_kv + h) * JB + g;
+        basinq4_pack_warp(k_new + static_cast<int64_t>(h) * D + g * 32, dk, lane);
+        basinq4_pack_warp(v_new + static_cast<int64_t>(h) * D + g * 32, dv, lane);
+        if (tail_k_min != nullptr && lane < 16) {
+            const int64_t base = static_cast<int64_t>(h) * D + g * 32 + lane;
+            const float f0 = basinq4_at(dk, lane);
+            const float f1 = basinq4_at(dk, lane + 16);
+            if (off == 0) {
+                tail_k_min[base] = f0; tail_k_max[base] = f0;
+                tail_k_min[base + 16] = f1; tail_k_max[base + 16] = f1;
+            } else {
+                tail_k_min[base] = fminf(tail_k_min[base], f0);
+                tail_k_max[base] = fmaxf(tail_k_max[base], f0);
+                tail_k_min[base + 16] = fminf(tail_k_min[base + 16], f1);
+                tail_k_max[base + 16] = fmaxf(tail_k_max[base + 16], f1);
+            }
+        }
+        if (g == 0 && lane == 0 && off == 0) {
+            rebind_slot(gpu_to_cpu + static_cast<int64_t>(h) * W,
+                        cpu_to_gpu + static_cast<int64_t>(h) * M, W, M, dst_slot, blk);
+            last_selected_step[static_cast<int64_t>(h) * W + dst_slot] = step;
+        }
+    }
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        if (d_seq_len) *d_seq_len = pos + 1;
+        if (d_eff_pos) *d_eff_pos = static_cast<long long>(dst_row);
+    }
+}
+
+// Block-copy gather: admitted host blocks -> hot slab slots (UVA variant).
+__global__ void uva_gather_q4_kernel(
+    const BasinQ4Blk* __restrict__ cpu_k, const BasinQ4Blk* __restrict__ cpu_v,
+    BasinQ4Blk* __restrict__ hot_k, BasinQ4Blk* __restrict__ hot_v,
+    const int32_t* __restrict__ src_blks, const int32_t* __restrict__ dst_slots,
+    const uint8_t* __restrict__ valid,
+    int32_t H_kv, int32_t C, int32_t M, int32_t W, int32_t B, int32_t JB
+) {
+    const int32_t task = static_cast<int32_t>(blockIdx.x);
+    if (task >= H_kv * C || !valid[task]) return;
+    const int32_t h = task / C;
+    const int32_t sb = src_blks[task], ds = dst_slots[task];
+    if (h >= H_kv || sb < 0 || sb >= M || ds < 0 || ds >= W) return;
+    const int warp_id = threadIdx.x >> 5;
+    const int lane = threadIdx.x & 31;
+    const int64_t src_blk0 = (static_cast<int64_t>(h) * M + sb) * B * JB;
+    const int64_t dst_blk0 = (static_cast<int64_t>(ds) * B) * static_cast<int64_t>(H_kv) * JB + static_cast<int64_t>(h) * JB;
+    for (int32_t t = warp_id; t < B; t += 8) {
+        basinq4_copy_run(cpu_k + src_blk0 + t * JB, hot_k + dst_blk0 + static_cast<int64_t>(t) * H_kv * JB, JB, lane);
+        basinq4_copy_run(cpu_v + src_blk0 + t * JB, hot_v + dst_blk0 + static_cast<int64_t>(t) * H_kv * JB, JB, lane);
+    }
+}
+
+// Block-copy gather: staged GPU blocks (task-major [n_valid][B][JB]) -> hot slab slots.
+__global__ void staged_gather_q4_kernel(
+    const BasinQ4Blk* __restrict__ st_k, const BasinQ4Blk* __restrict__ st_v,
+    const int32_t* __restrict__ th, const int32_t* __restrict__ ts,
+    BasinQ4Blk* __restrict__ hot_k, BasinQ4Blk* __restrict__ hot_v,
+    int32_t n_valid, int32_t H_kv, int32_t W, int32_t B, int32_t JB
+) {
+    const int32_t task = static_cast<int32_t>(blockIdx.x);
+    if (task >= n_valid) return;
+    const int32_t h = th[task], ds = ts[task];
+    if (h < 0 || h >= H_kv || ds < 0 || ds >= W) return;
+    const int warp_id = threadIdx.x >> 5;
+    const int lane = threadIdx.x & 31;
+    const int64_t src_blk0 = static_cast<int64_t>(task) * B * JB;
+    const int64_t dst_blk0 = (static_cast<int64_t>(ds) * B) * static_cast<int64_t>(H_kv) * JB + static_cast<int64_t>(h) * JB;
+    for (int32_t t = warp_id; t < B; t += 8) {
+        basinq4_copy_run(st_k + src_blk0 + t * JB, hot_k + dst_blk0 + static_cast<int64_t>(t) * H_kv * JB, JB, lane);
+        basinq4_copy_run(st_v + src_blk0 + t * JB, hot_v + dst_blk0 + static_cast<int64_t>(t) * H_kv * JB, JB, lane);
+    }
+}
+
+// Linear rebuild: contiguous host blocks [0..n_blocks) -> hot slab slot rows (one launch).
+__global__ void rebuild_hot_q4_kernel(
+    const BasinQ4Blk* __restrict__ cpu_k, const BasinQ4Blk* __restrict__ cpu_v,
+    BasinQ4Blk* __restrict__ hot_k, BasinQ4Blk* __restrict__ hot_v,
+    int32_t H_kv, int32_t M, int32_t B, int32_t JB, int32_t n_blocks
+) {
+    const int32_t blk = static_cast<int32_t>(blockIdx.x);
+    const int32_t h   = static_cast<int32_t>(blockIdx.y);
+    if (blk >= n_blocks || h >= H_kv) return;
+    const int warp_id = threadIdx.x >> 5;
+    const int lane = threadIdx.x & 31;
+    const int64_t src_blk0 = (static_cast<int64_t>(h) * M + blk) * B * JB;
+    const int64_t dst_blk0 = (static_cast<int64_t>(blk) * B) * static_cast<int64_t>(H_kv) * JB + static_cast<int64_t>(h) * JB;
+    for (int32_t t = warp_id; t < B; t += 8) {
+        basinq4_copy_run(cpu_k + src_blk0 + t * JB, hot_k + dst_blk0 + static_cast<int64_t>(t) * H_kv * JB, JB, lane);
+        basinq4_copy_run(cpu_v + src_blk0 + t * JB, hot_v + dst_blk0 + static_cast<int64_t>(t) * H_kv * JB, JB, lane);
+    }
+}
+
+// Materialize rows [row0, row0+count) of host blocks into caller-owned contiguous packed
+// rows [count, H_kv, JB]; open-tail rows come straight from the hot slab (pure block copy).
+__global__ void materialize_range_q4_kernel(
+    const BasinQ4Blk* __restrict__ cpu_k, const BasinQ4Blk* __restrict__ cpu_v,
+    const BasinQ4Blk* __restrict__ hot_k, const BasinQ4Blk* __restrict__ hot_v,
+    BasinQ4Blk* __restrict__ dst_k, BasinQ4Blk* __restrict__ dst_v,
+    int32_t H_kv, int32_t M, int32_t B, int32_t JB,
+    int32_t row0, int32_t count, int32_t flushed_rows, int32_t tail_slot
+) {
+    const int32_t r = static_cast<int32_t>(blockIdx.x);
+    const int32_t h = static_cast<int32_t>(blockIdx.y);
+    if (r >= count || h >= H_kv) return;
+    const int lane = threadIdx.x & 31;
+    const int32_t row_abs = row0 + r;
+    const int64_t dst_blk0 = (static_cast<int64_t>(r) * H_kv + h) * JB;
+    const int64_t src_blk0 = (row_abs < flushed_rows)
+        ? ((static_cast<int64_t>(h) * M + row_abs / B) * B + (row_abs % B)) * JB
+        : ((static_cast<int64_t>(tail_slot) * B + (row_abs - flushed_rows)) * H_kv + h) * JB;
+    const BasinQ4Blk* src_k = (row_abs < flushed_rows) ? cpu_k : hot_k;
+    const BasinQ4Blk* src_v = (row_abs < flushed_rows) ? cpu_v : hot_v;
+    if (threadIdx.x < 32) basinq4_copy_run(src_k + src_blk0, dst_k + dst_blk0, JB, lane);
+    if (threadIdx.x < 32) basinq4_copy_run(src_v + src_blk0, dst_v + dst_blk0, JB, lane);
+}
+
+// Reseed: rebuild hot slab slots from pinned host blocks after truncate/rollback.
+__global__ void reseed_hot_from_host_q4_kernel(
+    const BasinQ4Blk* __restrict__ cpu_k, const BasinQ4Blk* __restrict__ cpu_v,
+    const int32_t* __restrict__ gpu_to_cpu,
+    BasinQ4Blk* __restrict__ hot_k, BasinQ4Blk* __restrict__ hot_v,
+    int32_t H_kv, int32_t M, int32_t W, int32_t B, int32_t JB, int32_t flushed_blks
+) {
+    const int32_t slot = static_cast<int32_t>(blockIdx.x);
+    const int32_t h    = static_cast<int32_t>(blockIdx.y);
+    if (slot >= W || h >= H_kv) return;
+    const int32_t blk = gpu_to_cpu[static_cast<int64_t>(h) * W + slot];
+    if (blk < 0 || blk >= flushed_blks) return;
+    const int warp_id = threadIdx.x >> 5;
+    const int lane = threadIdx.x & 31;
+    const int64_t src_blk0 = (static_cast<int64_t>(h) * M + blk) * B * JB;
+    const int64_t dst_blk0 = (static_cast<int64_t>(slot) * B) * static_cast<int64_t>(H_kv) * JB + static_cast<int64_t>(h) * JB;
+    for (int32_t t = warp_id; t < B; t += 8) {
+        basinq4_copy_run(cpu_k + src_blk0 + t * JB, hot_k + dst_blk0 + static_cast<int64_t>(t) * H_kv * JB, JB, lane);
+        basinq4_copy_run(cpu_v + src_blk0 + t * JB, hot_v + dst_blk0 + static_cast<int64_t>(t) * H_kv * JB, JB, lane);
+    }
+}
+
+// Reseed: rebuild quest index rows for all flushed blocks from stored host codes.
+__global__ void reseed_quest_from_host_q4_kernel(
+    const BasinQ4Blk* __restrict__ cpu_k,
+    int8_t* __restrict__ idx_k_min, int8_t* __restrict__ idx_k_max,
+    float* __restrict__ idx_smin, float* __restrict__ idx_smax,
+    int32_t H_kv, int32_t M, int32_t B, int32_t JB, int32_t D, int32_t flushed_blks
+) {
+    const int32_t blk = static_cast<int32_t>(blockIdx.x);
+    const int32_t h   = static_cast<int32_t>(blockIdx.y);
+    if (blk >= flushed_blks || h >= H_kv) return;
+    const int tid = threadIdx.x;
+    const int warp_id = tid >> 5;
+    const int lane = tid & 31;
+    const int64_t blk_row = static_cast<int64_t>(h) * M + blk;
+    extern __shared__ float smem_mm[];
+    float* s_min = smem_mm;
+    float* s_max = smem_mm + D;
+    for (int32_t d = tid; d < D; d += 256) {
+        float mn = 0.f, mx = 0.f;
+        for (int32_t t = 0; t < B; ++t) {
+            const float f = basinq4_at(cpu_k + (blk_row * B + t) * JB, d);
+            if (t == 0) { mn = f; mx = f; }
+            else { mn = fminf(mn, f); mx = fmaxf(mx, f); }
+        }
+        s_min[d] = mn;
+        s_max[d] = mx;
+    }
+    __syncthreads();
+    const int64_t idx_blk = static_cast<int64_t>(h) * M + blk;
+    seal_quest_int8_head(s_min, s_max, idx_k_min + idx_blk * D, idx_k_max + idx_blk * D,
+                         idx_smin + idx_blk, idx_smax + idx_blk, D, warp_id, lane);
+}
+
+// Recompute open-tail FP32 extrema over rows [row0, row0+count) read from canonical
+// hot-slab rows starting at slab row tail_row0 (row0 must equal the open-tail start).
+__global__ void recompute_tail_extrema_q4_kernel(
+    const BasinQ4Blk* __restrict__ hot_k,
+    float* __restrict__ tail_k_min, float* __restrict__ tail_k_max,
+    int32_t H_kv, int32_t JB, int32_t D, int32_t tail_row0, int32_t count
+) {
+    const int32_t r = static_cast<int32_t>(blockIdx.x);
+    const int32_t h = static_cast<int32_t>(blockIdx.y);
+    if (r >= count || h >= H_kv) return;
+    const BasinQ4Blk* rowptr = hot_k + (static_cast<int64_t>(tail_row0 + r) * H_kv + h) * JB;
+    for (int32_t d = threadIdx.x; d < D; d += blockDim.x) {
+        const float f = basinq4_at(rowptr, d);
+        const int64_t base = static_cast<int64_t>(h) * D + d;
+        if (r == 0) { tail_k_min[base] = f; tail_k_max[base] = f; }
+        else {
+            tail_k_min[base] = fminf(tail_k_min[base], f);
+            tail_k_max[base] = fmaxf(tail_k_max[base], f);
+        }
+    }
+}
+
 // ---- 4. 1-Launch Block-Boundary Flush + Ring Rotate + Seal + Zero + Rebind ----
 // Handles BOTH linear fill (`new_blk < W`: flush & seal prev_slot = prev_blk, zero new_slot = new_blk, no ring rotate)
 // AND sparse steady state (`new_blk >= W`: flush & seal tail_slot = W-1, copy -> ring_slot, zero W-1, rebind).
+
+// Packed-Q4: quantize NHD FP32 rows into hot-slab block_q4_0 rows (prefill mid/tail).
+__global__ void append_prefill_rows_q4_kernel(
+    const float* __restrict__ k_in, const float* __restrict__ v_in,  // NHD FP32
+    BasinQ4Blk* __restrict__ hot_k, BasinQ4Blk* __restrict__ hot_v,   // warp-packed
+    int64_t in_row_off, int64_t dst_row0, int32_t n_rows, int32_t H_kv, int32_t JB, int32_t D
+) {
+    const int32_t gw   = (blockIdx.x * static_cast<int32_t>(blockDim.x) + static_cast<int32_t>(threadIdx.x)) >> 5;
+    const int32_t lane = static_cast<int32_t>(threadIdx.x) & 31;
+    const int64_t jobs = static_cast<int64_t>(n_rows) * H_kv * JB;
+    if (static_cast<int64_t>(gw) >= jobs) return;
+    const int32_t blk  = static_cast<int32_t>(gw % JB);
+    const int64_t rem2 = gw / JB;
+    const int32_t h    = static_cast<int32_t>(rem2 % H_kv);
+    const int64_t r    = rem2 / H_kv;
+    const float* ks = k_in + ((in_row_off + r) * H_kv + h) * D + blk * 32;
+    const float* vs = v_in + ((in_row_off + r) * H_kv + h) * D + blk * 32;
+    BasinQ4Blk* kd = hot_k + (dst_row0 + r) * H_kv * JB + h * JB + blk;
+    BasinQ4Blk* vd = hot_v + (dst_row0 + r) * H_kv * JB + h * JB + blk;
+    basinq4_pack_warp(ks, kd, lane);
+    basinq4_pack_warp(vs, vd, lane);
+}
 
 template <int D_CONST, bool SPHERE, bool WHT4>
 __global__ void flush_rotate_seal_kernel(
@@ -1482,7 +1889,8 @@ __global__ void flush_rotate_seal_kernel(
     int32_t static_pos, int64_t step,
     const long long* __restrict__ d_pos_ptr,
     const int32_t* __restrict__ d_seq_len_ptr,
-    const int64_t* __restrict__ d_step_ptr
+    const int64_t* __restrict__ d_step_ptr,
+    bool is_q4
 ) {
     const int32_t h = static_cast<int32_t>(blockIdx.x);
     if (h >= H_kv) return;
@@ -1516,7 +1924,19 @@ __global__ void flush_rotate_seal_kernel(
         const int64_t dst_blk_idx = static_cast<int64_t>(h) * cpu_M + host_blk;
         float* sk_ptr = cpu_sk + dst_blk_idx * B;
         float* sv_ptr = cpu_sv + dst_blk_idx * B;
-        if constexpr (WHT4) {
+        if (is_q4) {
+            const int32_t JBq = D / 32;
+            const int64_t rbs = static_cast<int64_t>(H_kv) * JBq;
+            const BasinQ4Blk* qhk = reinterpret_cast<const BasinQ4Blk*>(hot_k);
+            const BasinQ4Blk* qhv = reinterpret_cast<const BasinQ4Blk*>(hot_v);
+            const int64_t sblk0 = static_cast<int64_t>(prev_slot) * B * rbs + static_cast<int64_t>(h) * JBq;
+            BasinQ4Blk* qdk = reinterpret_cast<BasinQ4Blk*>(cpu_k) + dst_blk_idx * (static_cast<int64_t>(B) * JBq);
+            BasinQ4Blk* qdv = reinterpret_cast<BasinQ4Blk*>(cpu_v) + dst_blk_idx * (static_cast<int64_t>(B) * JBq);
+            for (int32_t t = warp_id; t < B; t += 8) {
+                basinq4_copy_run(qhk + sblk0 + t * rbs, qdk + t * JBq, JBq, lane);
+                basinq4_copy_run(qhv + sblk0 + t * rbs, qdv + t * JBq, JBq, lane);
+            }
+        } else if constexpr (WHT4) {
             constexpr int32_t DH = D_CONST / 2;
             uint8_t* dk = reinterpret_cast<uint8_t*>(cpu_k) + dst_blk_idx * (static_cast<int64_t>(B) * DH);
             uint8_t* dv = reinterpret_cast<uint8_t*>(cpu_v) + dst_blk_idx * (static_cast<int64_t>(B) * DH);
@@ -1542,11 +1962,24 @@ __global__ void flush_rotate_seal_kernel(
     if (ring_slot >= 0 && ring_slot < W && ring_slot != prev_slot) {
         const int64_t src_base = static_cast<int64_t>(prev_slot) * slot_stride + head_off;
         const int64_t dst_base = static_cast<int64_t>(ring_slot) * slot_stride + head_off;
+        if (is_q4) {
+            const int32_t JBq = D / 32;
+            const int64_t rbs = static_cast<int64_t>(H_kv) * JBq;
+            const BasinQ4Blk* qs_k = reinterpret_cast<const BasinQ4Blk*>(hot_k) + static_cast<int64_t>(prev_slot) * B * rbs + static_cast<int64_t>(h) * JBq;
+            const BasinQ4Blk* qs_v = reinterpret_cast<const BasinQ4Blk*>(hot_v) + static_cast<int64_t>(prev_slot) * B * rbs + static_cast<int64_t>(h) * JBq;
+            BasinQ4Blk* qd_k = reinterpret_cast<BasinQ4Blk*>(hot_k) + static_cast<int64_t>(ring_slot) * B * rbs + static_cast<int64_t>(h) * JBq;
+            BasinQ4Blk* qd_v = reinterpret_cast<BasinQ4Blk*>(hot_v) + static_cast<int64_t>(ring_slot) * B * rbs + static_cast<int64_t>(h) * JBq;
+            for (int32_t t = warp_id; t < B; t += 8) {
+                basinq4_copy_run(qs_k + t * rbs, qd_k + t * rbs, JBq, lane);
+                basinq4_copy_run(qs_v + t * rbs, qd_v + t * rbs, JBq, lane);
+            }
+        } else {
         for (int64_t idx = tid; idx < blk_elems; idx += 256) {
             int64_t t = idx / D, d = idx - t * D;
             int64_t off = t * tok_stride + d;
             hot_k[dst_base + off] = hot_k[src_base + off];
             hot_v[dst_base + off] = hot_v[src_base + off];
+        }
         }
     }
 
@@ -1573,6 +2006,14 @@ __global__ void flush_rotate_seal_kernel(
 
     // 4) Zero new_slot
     if (new_slot >= 0 && new_slot < W) {
+        if (is_q4) {
+            const int32_t JBq = D / 32;
+            const int64_t rbs = static_cast<int64_t>(H_kv) * JBq;
+            uint8_t* zk8 = reinterpret_cast<uint8_t*>(hot_k) + (static_cast<int64_t>(new_slot) * B * rbs + static_cast<int64_t>(h) * JBq) * 18;
+            uint8_t* zv8 = reinterpret_cast<uint8_t*>(hot_v) + (static_cast<int64_t>(new_slot) * B * rbs + static_cast<int64_t>(h) * JBq) * 18;
+            const int64_t n_by = static_cast<int64_t>(B) * JBq * 18;
+            for (int64_t idx = tid; idx < n_by; idx += 256) { zk8[idx] = 0; zv8[idx] = 0; }
+        } else {
         const int64_t dst_base = static_cast<int64_t>(new_slot) * slot_stride + head_off;
         const half zf = __float2half(0.0f);
         for (int64_t idx = tid; idx < blk_elems; idx += 256) {
@@ -1580,6 +2021,7 @@ __global__ void flush_rotate_seal_kernel(
             int64_t off = t * tok_stride + d;
             hot_k[dst_base + off] = zf;
             hot_v[dst_base + off] = zf;
+        }
         }
     }
 
@@ -2168,6 +2610,7 @@ struct BasinKvPool::Impl {
         const unsigned grid = static_cast<unsigned>(cfg.n_head_kv);
         const bool is_sphere = cfg.index_mode == BasinIndexMode::kSphereInt4;
         const bool is_wht4   = cfg.host_quant == BasinHostQuant::kWhtInt4;
+        const bool is_q4     = cfg.host_quant == BasinHostQuant::kPackedQ4;
         auto call = [&](auto tag_d, auto tag_s, auto tag_w) {
             constexpr int DC = decltype(tag_d)::value;
             constexpr bool SP = decltype(tag_s)::value;
@@ -2180,7 +2623,8 @@ struct BasinKvPool::Impl {
                 cfg.n_head_kv, cfg.resident_blocks(), cfg.max_blocks(), cfg.block_size,
                 cfg.head_dim, cfg.effective_rope_dim(), cfg.max_seq_len,
                 cfg.local_blocks, cfg.local_slot_start(),
-                cpu_M, cpu_dst_blk, static_pos, step, d_pos_ptr, d_seq_len_ptr, d_step_ptr);
+                cpu_M, cpu_dst_blk, static_pos, step, d_pos_ptr, d_seq_len_ptr, d_step_ptr,
+                is_q4);
         };
         if (!is_sphere && !is_wht4) {
             call(std::integral_constant<int, 0>{}, std::false_type{}, std::false_type{});
@@ -2254,6 +2698,16 @@ struct BasinKvPool::Impl {
 
     void launch_uva_gather(LayerState& st, int32_t eff_cap, cudaStream_t stream) {
         const unsigned grid = static_cast<unsigned>(cfg.n_head_kv * eff_cap);
+        if (cfg.host_quant == BasinHostQuant::kPackedQ4) {
+            uva_gather_q4_kernel<<<grid, 256, 0, stream>>>(
+                reinterpret_cast<const BasinQ4Blk*>(st.dev_host_k_i8), reinterpret_cast<const BasinQ4Blk*>(st.dev_host_v_i8),
+                reinterpret_cast<BasinQ4Blk*>(st.hot_k), reinterpret_cast<BasinQ4Blk*>(st.hot_v),
+                st.src_cpu_blocks, st.dst_gpu_slots, st.admit_valid,
+                cfg.n_head_kv, eff_cap, cfg.max_blocks(), cfg.resident_blocks(), cfg.block_size,
+                cfg.q4_blocks_per_head());
+            bck(cudaGetLastError(), "uva_gather_q4_kernel");
+            return;
+        }
         if (cfg.host_quant == BasinHostQuant::kWhtInt4) {
             auto run = [&](auto td) {
                 constexpr int DC = decltype(td)::value;
@@ -2358,6 +2812,17 @@ struct BasinKvPool::Impl {
     void launch_seal_prefill_blocks(LayerState& st, const float* k_f32, const float* v_f32,
                                     int32_t blk0, int32_t n_blks, int32_t in_tok_offset, cudaStream_t stream) {
         if (n_blks <= 0) return;
+        if (cfg.host_quant == BasinHostQuant::kPackedQ4) {
+            const dim3 qgrid(static_cast<unsigned>(n_blks), static_cast<unsigned>(cfg.n_head_kv));
+            prefill_seal_full_blocks_q4_kernel<<<qgrid, 256, 2 * cfg.head_dim * sizeof(float), stream>>>(
+                k_f32, v_f32,
+                reinterpret_cast<BasinQ4Blk*>(st.dev_host_k_i8), reinterpret_cast<BasinQ4Blk*>(st.dev_host_v_i8),
+                st.idx_k_min, st.idx_k_max, st.idx_smin, st.idx_smax,
+                cfg.n_head_kv, cfg.max_blocks(), cfg.max_blocks(), cfg.block_size, cfg.head_dim,
+                blk0, blk0, n_blks, in_tok_offset);
+            bck(cudaGetLastError(), "prefill_seal_full_blocks_q4_kernel");
+            return;
+        }
         const bool is_sphere = cfg.index_mode == BasinIndexMode::kSphereInt4;
         const bool is_wht4   = cfg.host_quant == BasinHostQuant::kWhtInt4;
         const size_t smem = is_sphere ? 0u : static_cast<size_t>(2 * cfg.head_dim) * sizeof(float);
@@ -2423,6 +2888,16 @@ struct BasinKvPool::Impl {
     }
 
     void launch_seal_hot_slot(LayerState& st, int32_t src_slot, int32_t blk, cudaStream_t stream) {
+        if (cfg.host_quant == BasinHostQuant::kPackedQ4) {
+            seal_hot_slot_block_q4_kernel<<<static_cast<unsigned>(cfg.n_head_kv), 256, 2 * cfg.head_dim * sizeof(float), stream>>>(
+                reinterpret_cast<const BasinQ4Blk*>(st.hot_k), reinterpret_cast<const BasinQ4Blk*>(st.hot_v),
+                reinterpret_cast<BasinQ4Blk*>(st.dev_host_k_i8), reinterpret_cast<BasinQ4Blk*>(st.dev_host_v_i8),
+                st.idx_k_min, st.idx_k_max, st.idx_smin, st.idx_smax,
+                cfg.n_head_kv, cfg.max_blocks(), cfg.max_blocks(), cfg.block_size, cfg.head_dim,
+                src_slot, blk, blk);
+            bck(cudaGetLastError(), "seal_hot_slot_block_q4_kernel");
+            return;
+        }
         const bool is_sphere = cfg.index_mode == BasinIndexMode::kSphereInt4;
         const bool is_wht4   = cfg.host_quant == BasinHostQuant::kWhtInt4;
         const size_t smem = is_sphere ? 0u : static_cast<size_t>(2 * cfg.head_dim) * sizeof(float);
@@ -2496,7 +2971,8 @@ struct BasinKvPool::Impl {
         const int32_t local  = cfg.local_blocks;
         const int32_t lstart = cfg.local_slot_start();
         const int32_t tslot  = cfg.tail_slot();
-        const int32_t row_elems = H * D;
+        const int32_t row_elems = cfg.host_quant == BasinHostQuant::kPackedQ4
+            ? (H * cfg.q4_blocks_per_head() * 9) : (H * D);
 
         // Read existing page table if preserving sparse hits across rollback/prefill
         std::vector<int32_t> old_g2c;
@@ -2594,7 +3070,13 @@ struct BasinKvPool::Impl {
         if (full_blks > 0) {
             if (use_uva) {
                 const dim3 grid(static_cast<unsigned>(W), static_cast<unsigned>(H));
-                if (cfg.host_quant == BasinHostQuant::kWhtInt4) {
+                if (cfg.host_quant == BasinHostQuant::kPackedQ4) {
+                    reseed_hot_from_host_q4_kernel<<<grid, 256, 0, stream>>>(
+                        reinterpret_cast<const BasinQ4Blk*>(st.dev_host_k_i8),
+                        reinterpret_cast<const BasinQ4Blk*>(st.dev_host_v_i8), st.gpu_to_cpu,
+                        reinterpret_cast<BasinQ4Blk*>(st.hot_k), reinterpret_cast<BasinQ4Blk*>(st.hot_v),
+                        H, M, W, B, cfg.q4_blocks_per_head(), full_blks);
+                } else if (cfg.host_quant == BasinHostQuant::kWhtInt4) {
                     auto run = [&](auto td) {
                         constexpr int DC = decltype(td)::value;
                         reseed_hot_from_host_wht4_kernel<DC><<<grid, 256, 0, stream>>>(
@@ -2695,8 +3177,15 @@ struct BasinKvPool::Impl {
             const int32_t valid_in_last = (new_seq_len == 0) ? 0 : (open_valid > 0 ? open_valid : B);
             const int32_t last_slot = (target_tail_slot >= 0) ? target_tail_slot : 0;
             const int64_t tot = static_cast<int64_t>(H) * D;
+            if (cfg.host_quant == BasinHostQuant::kPackedQ4) {
+                recompute_tail_extrema_q4_kernel<<<dim3(static_cast<unsigned>(valid_in_last > 0 ? valid_in_last : 1), static_cast<unsigned>(H)), 256, 0, stream>>>(
+                    reinterpret_cast<const BasinQ4Blk*>(st.hot_k), st.tail_k_min, st.tail_k_max,
+                    H, cfg.q4_blocks_per_head(), D, last_slot * B, valid_in_last);
+                bck(cudaGetLastError(), "recompute_tail_extrema_kernel q4");
+            } else {
             recompute_tail_extrema_kernel<<<static_cast<unsigned>((tot + 255) / 256), 256, 0, stream>>>(
                 st.hot_k, st.tail_k_min, st.tail_k_max, H, B, D, last_slot, valid_in_last);
+            }
             bck(cudaGetLastError(), "recompute_tail_extrema_kernel");
         }
 
@@ -2739,6 +3228,7 @@ void BasinKvPool::init(const BasinKvConfig& cfg) {
     cudaDeviceProp prop{};
     bck(cudaGetDeviceProperties(&prop, cfg.device_id), "cudaGetDeviceProperties");
     impl_->use_uva = (!cfg.disable_uva) && (prop.canMapHostMemory != 0);
+    if (cfg.host_quant == BasinHostQuant::kPackedQ4 && !impl_->use_uva) throw std::runtime_error("Packed Q4 BasinKV requires UVA");
 
     try {
         bck(cudaStreamCreateWithFlags(&impl_->bg_stream, cudaStreamNonBlocking), "bg_stream");
@@ -2754,8 +3244,16 @@ void BasinKvPool::init(const BasinKvConfig& cfg) {
         }
 
         impl_->layers.resize(static_cast<size_t>(L));
-        const size_t hot_bytes = static_cast<size_t>(W) * B * Hk * D * sizeof(half);
-        const size_t host_kv_bytes = static_cast<size_t>(Hk) * M * B * static_cast<size_t>(hd);
+        // Packed Q4_0 mode (host_quant == kPackedQ4): hot slab AND pinned host tier store
+        // canonical block_q4_0 — 18 bytes per 32 values per token side, scale inside each
+        // block (host_sc_* planes stay allocated but unused).  JB = D/32 blocks per row.
+        const bool    packed = (cfg.host_quant == BasinHostQuant::kPackedQ4);
+        const int32_t JB     = D / 32;
+        const size_t  q4_row = static_cast<size_t>(JB) * 18u;  // bytes per token per K/V head
+        const size_t hot_bytes = packed ? static_cast<size_t>(W) * B * Hk * q4_row
+                                        : static_cast<size_t>(W) * B * Hk * D * sizeof(half);
+        const size_t host_kv_bytes = static_cast<size_t>(Hk) * M * B *
+                                     (packed ? q4_row : static_cast<size_t>(hd));
         const size_t host_sc_bytes = static_cast<size_t>(Hk) * M * B * sizeof(float);
 
         for (int32_t l = 0; l < L; ++l) {
@@ -2794,6 +3292,7 @@ void BasinKvPool::init(const BasinKvConfig& cfg) {
                     if (st.host_v_scale) { cudaFreeHost(st.host_v_scale); st.host_v_scale = nullptr; }
                     st.dev_host_k_i8 = st.dev_host_v_i8 = nullptr;
                     st.dev_host_sk = st.dev_host_sv = nullptr;
+                    if (packed) throw std::runtime_error("Packed Q4 BasinKV mapped allocation failed");
                     impl_->use_uva = false;
                 }
             }
@@ -2834,11 +3333,13 @@ void BasinKvPool::init(const BasinKvConfig& cfg) {
             bck(cudaEventCreateWithFlags(&st.ready_event,   cudaEventDisableTiming), "ready_event");
         }
 
+        if (packed && !impl_->use_uva)
+            throw std::runtime_error("BasinKV: packed Q4_0 host KV requires host-mapped (UVA) support");
         if (!impl_->use_uva) {
             impl_->stage_cap_blks = std::max<int32_t>(Hk * plan_cap, Hk * std::min<int32_t>(kPrefillTile, M));
             const size_t cap = static_cast<size_t>(impl_->stage_cap_blks);
-            bck(cudaMalloc(&impl_->stage_k_dev,  cap * B * static_cast<size_t>(hd)), "stage_k_dev");
-            bck(cudaMalloc(&impl_->stage_v_dev,  cap * B * static_cast<size_t>(hd)), "stage_v_dev");
+            bck(cudaMalloc(&impl_->stage_k_dev,  cap * B * (packed ? q4_row : static_cast<size_t>(hd))), "stage_k_dev");
+            bck(cudaMalloc(&impl_->stage_v_dev,  cap * B * (packed ? q4_row : static_cast<size_t>(hd))), "stage_v_dev");
             bck(cudaMalloc(&impl_->stage_sk_dev, cap * B * sizeof(float)), "stage_sk_dev");
             bck(cudaMalloc(&impl_->stage_sv_dev, cap * B * sizeof(float)), "stage_sv_dev");
             bck(cudaMalloc(&impl_->stage_h_dev,  cap * sizeof(int32_t)), "stage_h_dev");
@@ -3003,8 +3504,9 @@ void BasinKvPool::reset_layer(int32_t layer, void* main_stream) {
         bck(cudaMemsetAsync(st.tail_k_min, 0, static_cast<size_t>(H) * D * sizeof(float), ms), "reset tail_min");
         bck(cudaMemsetAsync(st.tail_k_max, 0, static_cast<size_t>(H) * D * sizeof(float), ms), "reset tail_max");
     }
-    bck(cudaMemsetAsync(st.hot_k, 0, static_cast<size_t>(W) * B * H * D * sizeof(half), ms), "reset hot_k");
-    bck(cudaMemsetAsync(st.hot_v, 0, static_cast<size_t>(W) * B * H * D * sizeof(half), ms), "reset hot_v");
+    const size_t reset_hot_bytes = static_cast<size_t>(W) * B * H * (packed() ? (D / 32) * sizeof(BasinQ4Blk) : D * sizeof(half));
+    bck(cudaMemsetAsync(st.hot_k, 0, reset_hot_bytes, ms), "reset hot_k");
+    bck(cudaMemsetAsync(st.hot_v, 0, reset_hot_bytes, ms), "reset hot_v");
     set_scalars_kernel<<<1, 1, 0, ms>>>(st.d_seq_len, 0, st.d_step, 0, st.d_eff_pos, 0);
     bck(cudaGetLastError(), "reset_layer kernels");
 
@@ -3040,7 +3542,8 @@ void BasinKvPool::truncate_layer(int32_t layer, int32_t new_seq_len, void* main_
     const int32_t H = impl_->cfg.n_head_kv;
     const int32_t D = impl_->cfg.head_dim;
     const int32_t M = impl_->cfg.max_blocks();
-    const int32_t row_elems = H * D;
+    const int32_t row_elems = impl_->cfg.host_quant == BasinHostQuant::kPackedQ4
+        ? (H * impl_->cfg.q4_blocks_per_head() * 9) : (H * D);
     const int32_t new_full_blks = new_seq_len / B;
     const int32_t new_open      = new_seq_len % B;
     const int32_t old_full_blks = st.flushed_blks;
@@ -3073,8 +3576,15 @@ void BasinKvPool::truncate_layer(int32_t layer, int32_t new_seq_len, void* main_
             const int32_t last_blk = (new_seq_len - 1) / B;
             const int32_t valid_in_last = new_open > 0 ? new_open : B;
             const int64_t tot = static_cast<int64_t>(H) * D;
+            if (impl_->cfg.host_quant == BasinHostQuant::kPackedQ4) {
+                recompute_tail_extrema_q4_kernel<<<dim3(static_cast<unsigned>(valid_in_last), static_cast<unsigned>(H)), 256, 0, ms>>>(
+                    reinterpret_cast<const BasinQ4Blk*>(st.hot_k), st.tail_k_min, st.tail_k_max,
+                    H, impl_->cfg.q4_blocks_per_head(), D, last_blk * B, valid_in_last);
+                bck(cudaGetLastError(), "truncate(short) tail extrema q4");
+            } else {
             recompute_tail_extrema_kernel<<<static_cast<unsigned>((tot + 255) / 256), 256, 0, ms>>>(
                 st.hot_k, st.tail_k_min, st.tail_k_max, H, B, D, last_blk, valid_in_last);
+            }
             bck(cudaGetLastError(), "truncate(short) tail extrema");
         }
         st.seq_len = new_seq_len;
@@ -3095,8 +3605,14 @@ void BasinKvPool::truncate_layer(int32_t layer, int32_t new_seq_len, void* main_
             st.hot_k, st.hot_v, static_cast<int64_t>(tslot) * B + new_open, rem, row_elems);
         if (st.tail_k_min != nullptr) {
             const int64_t tot = static_cast<int64_t>(H) * D;
+            if (impl_->cfg.host_quant == BasinHostQuant::kPackedQ4) {
+                recompute_tail_extrema_q4_kernel<<<dim3(static_cast<unsigned>(new_open > 0 ? new_open : 1), static_cast<unsigned>(H)), 256, 0, ms>>>(
+                    reinterpret_cast<const BasinQ4Blk*>(st.hot_k), st.tail_k_min, st.tail_k_max,
+                    H, impl_->cfg.q4_blocks_per_head(), D, tslot * B, new_open);
+            } else {
             recompute_tail_extrema_kernel<<<static_cast<unsigned>((tot + 255) / 256), 256, 0, ms>>>(
                 st.hot_k, st.tail_k_min, st.tail_k_max, H, B, D, tslot, new_open);
+            }
         }
         st.seq_len = new_seq_len;
         const long long eff = static_cast<long long>(W - 1) * B + (new_open - 1);
@@ -3157,7 +3673,8 @@ void BasinKvPool::append_prefill_chunk_f32(int32_t layer, const float* k_f32, co
     const int32_t D = impl_->cfg.head_dim;
     const int32_t B = impl_->cfg.block_size;
     const int32_t W = impl_->cfg.resident_blocks();
-    const int32_t row_elems = H * D;
+    const int32_t row_elems = impl_->cfg.host_quant == BasinHostQuant::kPackedQ4
+        ? (H * impl_->cfg.q4_blocks_per_head() * 9) : (H * D);
     const int32_t end_pos = start_pos + n_tokens;
 
     int32_t cur_pos = start_pos;
@@ -3170,9 +3687,19 @@ void BasinKvPool::append_prefill_chunk_f32(int32_t layer, const float* k_f32, co
         const int32_t take = std::min(n_tokens, B - off);
         const int32_t slot = (blk < W) ? blk : impl_->cfg.tail_slot();
         const int64_t tot = static_cast<int64_t>(take) * row_elems;
+                if (impl_->cfg.host_quant == BasinHostQuant::kPackedQ4) {
+            const int32_t JBp = impl_->cfg.q4_blocks_per_head();
+            const int64_t qjobs = static_cast<int64_t>(take) * impl_->cfg.n_head_kv * JBp;
+            append_prefill_rows_q4_kernel<<<static_cast<unsigned>((qjobs + 7) / 8), 256, 0, ms>>>(
+                k_f32, v_f32,
+                reinterpret_cast<BasinQ4Blk*>(st.hot_k), reinterpret_cast<BasinQ4Blk*>(st.hot_v),
+                static_cast<int64_t>(in_off), static_cast<int64_t>(slot) * B + off, static_cast<int32_t>(take), static_cast<int32_t>(impl_->cfg.n_head_kv), static_cast<int32_t>(JBp), static_cast<int32_t>(impl_->cfg.head_dim));
+            bck(cudaGetLastError(), "append_prefill_rows_q4_kernel");
+        } else {
         copy_f32_to_f16_rows_kernel<<<static_cast<unsigned>((tot + 255) / 256), 256, 0, ms>>>(
             k_f32, v_f32, st.hot_k, st.hot_v, in_off, static_cast<int64_t>(slot) * B + off, take, row_elems);
         bck(cudaGetLastError(), "copy_f32_to_f16_rows(mid-block)");
+        }
         cur_pos += take;
         in_off  += take;
         if (cur_pos % B == 0) {
@@ -3192,9 +3719,19 @@ void BasinKvPool::append_prefill_chunk_f32(int32_t layer, const float* k_f32, co
         if (end_pos <= W * B) {
             const int32_t copy_rows = rem_full_blks * B;
             const int64_t tot = static_cast<int64_t>(copy_rows) * row_elems;
-            copy_f32_to_f16_rows_kernel<<<static_cast<unsigned>((tot + 255) / 256), 256, 0, ms>>>(
+                    if (impl_->cfg.host_quant == BasinHostQuant::kPackedQ4) {
+            const int32_t JBp = impl_->cfg.q4_blocks_per_head();
+            const int64_t qjobs = static_cast<int64_t>(copy_rows) * impl_->cfg.n_head_kv * JBp;
+            append_prefill_rows_q4_kernel<<<static_cast<unsigned>((qjobs + 7) / 8), 256, 0, ms>>>(
+                k_f32, v_f32,
+                reinterpret_cast<BasinQ4Blk*>(st.hot_k), reinterpret_cast<BasinQ4Blk*>(st.hot_v),
+                static_cast<int64_t>(in_off), static_cast<int64_t>(cur_pos), static_cast<int32_t>(copy_rows), static_cast<int32_t>(impl_->cfg.n_head_kv), static_cast<int32_t>(JBp), static_cast<int32_t>(impl_->cfg.head_dim));
+            bck(cudaGetLastError(), "append_prefill_rows_q4_kernel");
+        } else {
+        copy_f32_to_f16_rows_kernel<<<static_cast<unsigned>((tot + 255) / 256), 256, 0, ms>>>(
                 k_f32, v_f32, st.hot_k, st.hot_v, in_off, cur_pos, copy_rows, row_elems);
             bck(cudaGetLastError(), "copy_f32_to_f16_rows(short)");
+        }
         }
         cur_pos += rem_full_blks * B;
         in_off  += rem_full_blks * B;
@@ -3208,9 +3745,19 @@ void BasinKvPool::append_prefill_chunk_f32(int32_t layer, const float* k_f32, co
         const int32_t blk = cur_pos / B;
         open_slot = (end_pos <= W * B) ? blk : impl_->cfg.tail_slot();
         const int64_t tot = static_cast<int64_t>(tail_rem) * row_elems;
+                if (impl_->cfg.host_quant == BasinHostQuant::kPackedQ4) {
+            const int32_t JBp = impl_->cfg.q4_blocks_per_head();
+            const int64_t qjobs = static_cast<int64_t>(tail_rem) * impl_->cfg.n_head_kv * JBp;
+            append_prefill_rows_q4_kernel<<<static_cast<unsigned>((qjobs + 7) / 8), 256, 0, ms>>>(
+                k_f32, v_f32,
+                reinterpret_cast<BasinQ4Blk*>(st.hot_k), reinterpret_cast<BasinQ4Blk*>(st.hot_v),
+                static_cast<int64_t>(in_off), static_cast<int64_t>(open_slot) * B, static_cast<int32_t>(tail_rem), static_cast<int32_t>(impl_->cfg.n_head_kv), static_cast<int32_t>(JBp), static_cast<int32_t>(impl_->cfg.head_dim));
+            bck(cudaGetLastError(), "append_prefill_rows_q4_kernel");
+        } else {
         copy_f32_to_f16_rows_kernel<<<static_cast<unsigned>((tot + 255) / 256), 256, 0, ms>>>(
             k_f32, v_f32, st.hot_k, st.hot_v, in_off, static_cast<int64_t>(open_slot) * B, tail_rem, row_elems);
         bck(cudaGetLastError(), "copy_f32_to_f16_rows(tail)");
+        }
     }
 
     // 4) Maintain page tables & hot slab cleanly
@@ -3235,8 +3782,15 @@ void BasinKvPool::append_prefill_chunk_f32(int32_t layer, const float* k_f32, co
             const int32_t last_blk = (end_pos - 1) / B;
             const int32_t valid_in_last = (end_pos % B == 0) ? B : (end_pos % B);
             const int64_t tot = static_cast<int64_t>(H) * D;
+            if (impl_->cfg.host_quant == BasinHostQuant::kPackedQ4) {
+                recompute_tail_extrema_q4_kernel<<<dim3(static_cast<unsigned>(valid_in_last), static_cast<unsigned>(H)), 256, 0, ms>>>(
+                    reinterpret_cast<const BasinQ4Blk*>(st.hot_k), st.tail_k_min, st.tail_k_max,
+                    H, impl_->cfg.q4_blocks_per_head(), D, last_blk * B, valid_in_last);
+                bck(cudaGetLastError(), "recompute_tail_extrema(short) q4");
+            } else {
             recompute_tail_extrema_kernel<<<static_cast<unsigned>((tot + 255) / 256), 256, 0, ms>>>(
                 st.hot_k, st.tail_k_min, st.tail_k_max, H, B, D, last_blk, valid_in_last);
+            }
             bck(cudaGetLastError(), "recompute_tail_extrema(short)");
         }
         st.seq_len = end_pos;
@@ -3273,6 +3827,18 @@ void BasinKvPool::materialize_range_f16(int32_t layer, int32_t row0, int32_t cou
     const int32_t W = impl_->cfg.resident_blocks();
     const int32_t flushed_rows = st.flushed_blks * B;
     const int32_t tail_slot = (st.seq_len <= W * B) ? st.flushed_blks : impl_->cfg.tail_slot();
+    if (impl_->cfg.host_quant == BasinHostQuant::kPackedQ4) {
+        const int32_t JBp = impl_->cfg.q4_blocks_per_head();
+        const dim3 qgrid(static_cast<unsigned>(count), static_cast<unsigned>(impl_->cfg.n_head_kv));
+        materialize_range_q4_kernel<<<qgrid, 256, 0, ms>>>(
+            reinterpret_cast<const BasinQ4Blk*>(st.dev_host_k_i8), reinterpret_cast<const BasinQ4Blk*>(st.dev_host_v_i8),
+            reinterpret_cast<const BasinQ4Blk*>(st.hot_k), reinterpret_cast<const BasinQ4Blk*>(st.hot_v),
+            reinterpret_cast<BasinQ4Blk*>(dst_k_f16), reinterpret_cast<BasinQ4Blk*>(dst_v_f16),
+            impl_->cfg.n_head_kv, impl_->cfg.max_blocks(), impl_->cfg.block_size, JBp,
+            row0, count, flushed_rows, tail_slot);
+        bck(cudaGetLastError(), "materialize_range_q4_kernel");
+        return;
+    }
 
     if (impl_->use_uva) {
         if (impl_->cfg.host_quant == BasinHostQuant::kWhtInt4) {
@@ -3417,6 +3983,17 @@ void BasinKvPool::append_decode_token_f32(int32_t layer, const float* k_f32, con
         st.flushed_blks = prev_blk + 1;
     }
 
+    if (impl_->cfg.host_quant == BasinHostQuant::kPackedQ4) {
+            append_decode_token_q4_kernel<<<1, 256, 0, ms>>>(
+        reinterpret_cast<BasinQ4Blk*>(st.hot_k), reinterpret_cast<BasinQ4Blk*>(st.hot_v), st.tail_k_min, st.tail_k_max,
+        st.gpu_to_cpu, st.cpu_to_gpu, st.last_selected_step,
+        k_f32, v_f32, nullptr, st.d_seq_len, nullptr, st.d_eff_pos,
+        pos, st.step, impl_->cfg.n_head_kv, impl_->cfg.resident_blocks(),
+        impl_->cfg.max_blocks(), B, impl_->cfg.head_dim, impl_->cfg.max_seq_len);
+    bck(cudaGetLastError(), "append_decode_token_kernel");
+    st.seq_len = pos + 1;
+    bck(cudaGetLastError(), "append_decode_token_q4_kernel");
+    } else {
     append_decode_token_kernel<<<1, 256, 0, ms>>>(
         st.hot_k, st.hot_v, st.tail_k_min, st.tail_k_max,
         st.gpu_to_cpu, st.cpu_to_gpu, st.last_selected_step,
@@ -3425,6 +4002,7 @@ void BasinKvPool::append_decode_token_f32(int32_t layer, const float* k_f32, con
         impl_->cfg.max_blocks(), B, impl_->cfg.head_dim, impl_->cfg.max_seq_len);
     bck(cudaGetLastError(), "append_decode_token_kernel");
     st.seq_len = pos + 1;
+    }
 }
 
 void BasinKvPool::submit_lookahead_f32(int32_t layer, const float* q_f32, void* main_stream, int32_t cap_override) {
@@ -3490,6 +4068,16 @@ void BasinKvPool::append_decode_token_graph_f32(int32_t layer, const float* k_f3
                                     -1, 0, d_pos_ptr, st.d_seq_len, st.d_step, ms);
 
     // 2) Single-CTA dynamic append + updates *d_seq_len and *d_eff_pos
+    if (impl_->cfg.host_quant == BasinHostQuant::kPackedQ4) {
+            append_decode_token_q4_kernel<<<1, 256, 0, ms>>>(
+        reinterpret_cast<BasinQ4Blk*>(st.hot_k), reinterpret_cast<BasinQ4Blk*>(st.hot_v), st.tail_k_min, st.tail_k_max,
+        st.gpu_to_cpu, st.cpu_to_gpu, st.last_selected_step,
+        k_f32, v_f32, d_pos_ptr, st.d_seq_len, st.d_step, st.d_eff_pos,
+        -1, 0, impl_->cfg.n_head_kv, impl_->cfg.resident_blocks(),
+        impl_->cfg.max_blocks(), impl_->cfg.block_size, impl_->cfg.head_dim, impl_->cfg.max_seq_len);
+    bck(cudaGetLastError(), "append_decode_token_kernel(graph)");
+    bck(cudaGetLastError(), "append_decode_token_q4_kernel");
+    } else {
     append_decode_token_kernel<<<1, 256, 0, ms>>>(
         st.hot_k, st.hot_v, st.tail_k_min, st.tail_k_max,
         st.gpu_to_cpu, st.cpu_to_gpu, st.last_selected_step,
@@ -3497,6 +4085,7 @@ void BasinKvPool::append_decode_token_graph_f32(int32_t layer, const float* k_f3
         -1, 0, impl_->cfg.n_head_kv, impl_->cfg.resident_blocks(),
         impl_->cfg.max_blocks(), impl_->cfg.block_size, impl_->cfg.head_dim, impl_->cfg.max_seq_len);
     bck(cudaGetLastError(), "append_decode_token_kernel(graph)");
+    }
     st.device_state_dirty = true;
 }
 
@@ -3546,7 +4135,9 @@ void BasinKvPool::export_rows_f16(int32_t layer, int32_t first, int32_t count,
     wait_layer_ready(layer, main_stream);
     impl_->sync_layer_if_dirty(layer, ms);
 
-    const int32_t row_elems = impl_->cfg.n_head_kv * impl_->cfg.head_dim;
+    const int32_t row_elems = impl_->cfg.host_quant == BasinHostQuant::kPackedQ4
+        ? (impl_->cfg.n_head_kv * impl_->cfg.q4_blocks_per_head() * 9)
+        : (impl_->cfg.n_head_kv * impl_->cfg.head_dim);
     const size_t row_bytes = static_cast<size_t>(row_elems) * sizeof(uint16_t);
     const int32_t chunk_cap = std::min<int32_t>(count, 2048);
 
@@ -3581,7 +4172,9 @@ void BasinKvPool::import_rows_f16(int32_t layer, const uint16_t* src_k_host, con
     wait_layer_ready(layer, main_stream);
     impl_->sync_layer_if_dirty(layer, ms);
 
-    const int32_t row_elems = impl_->cfg.n_head_kv * impl_->cfg.head_dim;
+    const int32_t row_elems = impl_->cfg.host_quant == BasinHostQuant::kPackedQ4
+        ? (impl_->cfg.n_head_kv * impl_->cfg.q4_blocks_per_head() * 9)
+        : (impl_->cfg.n_head_kv * impl_->cfg.head_dim);
     const size_t row_f16_bytes = static_cast<size_t>(row_elems) * sizeof(uint16_t);
     const size_t row_f32_bytes = static_cast<size_t>(row_elems) * sizeof(float);
     const int32_t chunk_cap = std::min<int32_t>(count, 2048);
@@ -3617,6 +4210,59 @@ void BasinKvPool::import_rows_f16(int32_t layer, const uint16_t* src_k_host, con
     cudaFree(fk);
     cudaFree(hv);
     cudaFree(hk);
+}
+
+bool BasinKvPool::packed() const noexcept {
+    return impl_ && impl_->cfg.host_quant == BasinHostQuant::kPackedQ4;
+}
+
+void BasinKvPool::materialize_range_packed(int32_t layer, int32_t row0, int32_t count,
+                                          void* k, void* v, void* stream) {
+    if (!packed() || !is_using_uva()) throw std::logic_error("Packed BasinKV requires mapped host memory");
+    materialize_range_f16(layer, row0, count, static_cast<uint16_t*>(k), static_cast<uint16_t*>(v), stream);
+}
+
+void BasinKvPool::export_rows_packed(int32_t layer, int32_t first, int32_t count,
+                                     void* k, void* v, void* stream) {
+    if (!packed() || !is_using_uva()) throw std::logic_error("Packed BasinKV requires mapped host memory");
+    export_rows_f16(layer, first, count, static_cast<uint16_t*>(k), static_cast<uint16_t*>(v), stream);
+}
+
+void BasinKvPool::import_rows_packed(int32_t layer, const void* k, const void* v,
+                                    int32_t first, int32_t count, void* stream) {
+    if (!packed() || !is_using_uva()) throw std::logic_error("Packed BasinKV requires mapped host memory");
+    impl_->validate_layer(layer);
+    if (count <= 0) return;
+    if (!k || !v || first < 0 || int64_t(first) + count > impl_->cfg.max_seq_len)
+        throw std::invalid_argument("Packed BasinKV import bounds");
+    ScopedDevice dev(impl_->cfg.device_id);
+    auto ms = to_stream(stream);
+    wait_layer_ready(layer, stream);
+    impl_->sync_layer_if_dirty(layer, ms);
+    auto& st = impl_->layers[static_cast<size_t>(layer)];
+    if (first > st.seq_len) throw std::invalid_argument("Packed BasinKV import gap");
+    if (first < st.seq_len) truncate_layer(layer, first, stream);
+    impl_->ensure_completed_tail_flushed(st, ms);
+    const int B = impl_->cfg.block_size, W = impl_->cfg.resident_blocks();
+    const size_t row = size_t(impl_->cfg.n_head_kv) * impl_->cfg.q4_blocks_per_head() * sizeof(BasinQ4Blk);
+    for (int off = 0; off < count;) {
+        const int pos = first + off, blk = pos / B, within = pos % B;
+        const int slot = blk < W ? blk : impl_->cfg.tail_slot();
+        const int n = std::min(count - off, B - within);
+        const size_t dst = (size_t(slot) * B + within) * row;
+        bck(cudaMemcpyAsync(reinterpret_cast<uint8_t*>(st.hot_k) + dst,
+            static_cast<const uint8_t*>(k) + size_t(off)*row, size_t(n)*row, cudaMemcpyHostToDevice, ms), "packed import k");
+        bck(cudaMemcpyAsync(reinterpret_cast<uint8_t*>(st.hot_v) + dst,
+            static_cast<const uint8_t*>(v) + size_t(off)*row, size_t(n)*row, cudaMemcpyHostToDevice, ms), "packed import v");
+        off += n;
+        if ((first + off) % B == 0) {
+            impl_->launch_seal_hot_slot(st, slot, blk, ms);
+            st.flushed_blks = blk + 1;
+        }
+        impl_->rebuild_hot_slab_for_len(layer, first + off, false,
+            (first + off) % B ? slot : -1, ms);
+    }
+    bck(cudaStreamSynchronize(ms), "packed import sync");
 }
 
 // ---- Test & diagnostic helpers ----

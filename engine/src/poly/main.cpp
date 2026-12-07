@@ -2204,7 +2204,7 @@ void usage() {
                  "  --basinkv-resident N   BasinKV hot-slab tokens per layer, multiple of 256 >= 256 (default 2048)\n"
                  "  --basinkv-cap N        BasinKV max cold blocks admitted per KV head per step, 1..64 (default 8)\n"
                  "  --basinkv-index M      BasinKV GPU block index: quest (INT8 shrunk-box, default) or sphere (INT4 WHT)\n"
-                 "  --basinkv-kv-quant Q   BasinKV host KV storage format: int8 (default) or wht_int4\n"
+                 "  --basinkv-kv-quant Q   BasinKV KV storage format: int8 (default), wht_int4 or q4_0 (Qwen4 CUDA)\n"
                  "  --basinkv-alpha F      BasinKV Quest shrunk-box radius weight in [0, 1] (default -1 = auto:\n"
                  "                         0.25 for head_dim >= 256, 1.0 below)\n"
                  "  --basinkv-beta F       BasinKV SphereIndex subspace radius weight >= 0 (default 0.10)\n"

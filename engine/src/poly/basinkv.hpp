@@ -44,8 +44,10 @@ enum class BasinIndexMode : int32_t {
 };
 
 enum class BasinHostQuant : int32_t {
-    kInt8    = 0,  ///< Per-token symmetric INT8 host KV (D bytes + FP32 scale per vector)
-    kWhtInt4 = 1,  ///< Per-token randomized WHT + symmetric INT4 host KV (D/2 bytes + FP32 scale)
+    kInt8      = 0,  ///< Per-token symmetric INT8 host KV (D bytes + FP32 scale per vector)
+    kWhtInt4   = 1,  ///< Per-token randomized WHT + symmetric INT4 host KV (D/2 bytes + FP32 scale)
+    kPackedQ4  = 2,  ///< Canonical 18 B/32-value Q4_0 blocks in BOTH the hot slab and host tier;
+                     ///  attention consumes the packed bytes directly (no FP16 shadow cache)
 };
 
 enum class BasinGqaReduce : int32_t {
@@ -85,7 +87,11 @@ struct BasinKvConfig {
         return m > INT32_MAX ? INT32_MAX : static_cast<int32_t>(m);
     }
     int32_t gqa_group() const noexcept { return n_head_kv > 0 ? (n_head_q / n_head_kv) : 0; }
-    int32_t host_kv_dim() const noexcept { return host_quant == BasinHostQuant::kWhtInt4 ? (head_dim / 2) : head_dim; }
+    int32_t host_kv_dim() const noexcept {
+        if (host_quant == BasinHostQuant::kPackedQ4) return (head_dim / 32) * 18;  // bytes per token-vector
+        return host_quant == BasinHostQuant::kWhtInt4 ? (head_dim / 2) : head_dim;
+    }
+    int32_t q4_blocks_per_head() const noexcept { return head_dim / 32; }
     float   effective_alpha() const noexcept {
         if (quest_alpha >= 0.0f) return quest_alpha;
         return head_dim >= 256 ? 0.25f : 1.0f;
@@ -155,6 +161,8 @@ public:
 
     bool is_initialized() const noexcept;
     bool is_using_uva() const noexcept;
+    /// True when this pool stores canonical packed Q4_0 blocks in the hot slab AND host tier.
+    bool packed() const noexcept;
     const BasinKvConfig& config() const noexcept;
     BasinKvFootprint footprint() const noexcept;
 
@@ -215,6 +223,11 @@ public:
     void materialize_range_f16(int32_t layer, int32_t row0, int32_t count,
                                uint16_t* dst_k_f16, uint16_t* dst_v_f16, void* main_stream = nullptr);
 
+    /// Packed-Q4 pool only: reconstruct logical rows `[row0, row0 + count)` into contiguous
+    /// canonical block rows `[count, H_kv, D/32 x 18 B]` without ever forming an FP16 view.
+    void materialize_range_packed(int32_t layer, int32_t row0, int32_t count,
+                                  void* dst_k, void* dst_v, void* main_stream = nullptr);
+
     /// Eager single-token decode append from FP32 `[H_kv, D]`. Auto-truncates if `pos < seq_len`.
     void append_decode_token_f32(int32_t layer, const float* k_f32, const float* v_f32,
                                  int32_t pos, void* main_stream = nullptr);
@@ -239,6 +252,13 @@ public:
                          uint16_t* dst_k_host, uint16_t* dst_v_host, void* main_stream = nullptr);
     void import_rows_f16(int32_t layer, const uint16_t* src_k_host, const uint16_t* src_v_host,
                          int32_t first, int32_t count, void* main_stream = nullptr);
+
+    /// Packed-Q4 conversation-cache helpers: host buffers hold canonical block rows
+    /// (`count * H_kv * (D/32) * 18` bytes per side), byte-identical to the pool's stored data.
+    void export_rows_packed(int32_t layer, int32_t first, int32_t count,
+                            void* dst_k_host, void* dst_v_host, void* main_stream = nullptr);
+    void import_rows_packed(int32_t layer, const void* src_k_host, const void* src_v_host,
+                            int32_t first, int32_t count, void* main_stream = nullptr);
 
     // ---- Test & diagnostic helpers ----
     void score_layer_f32(int32_t layer, const float* q_f32, float* scores_out_dev, void* stream = nullptr);

@@ -1064,7 +1064,30 @@ void test_packed_q4_storage() {
 }
 }  // namespace
 
+void test_packed_roundtrip() {
+    std::printf("Test 9: Packed Q4 export/reset/import byte parity...\n");
+    BasinKvConfig cfg;
+    cfg.n_layers=1; cfg.n_head_q=8; cfg.n_head_kv=2; cfg.head_dim=128;
+    cfg.block_size=16; cfg.sink_blocks=2; cfg.sparse_blocks=10; cfg.local_blocks=4; cfg.max_seq_len=1024;
+    cfg.index_mode=BasinIndexMode::kQuestInt8; cfg.host_quant=BasinHostQuant::kPackedQ4;
+    BasinKvPool pool; pool.init(cfg);
+    const int n=407, stride=256, bytes=n*8*18;
+    std::vector<float> h(n*stride); std::mt19937 rng(1234); std::uniform_real_distribution<float> u(-2,2);
+    for(auto& x:h) x=u(rng);
+    float* d=nullptr; check_cuda(cudaMalloc(&d,h.size()*sizeof(float)),"t9 alloc");
+    check_cuda(cudaMemcpy(d,h.data(),h.size()*sizeof(float),cudaMemcpyHostToDevice),"t9 copy");
+    pool.append_prefill_chunk_f32(0,d,d,0,n);
+    std::vector<uint8_t> k(bytes),v(bytes),k2(bytes),v2(bytes);
+    pool.export_rows_packed(0,0,n,k.data(),v.data());
+    pool.reset_all(); pool.import_rows_packed(0,k.data(),v.data(),0,n);
+    expect_true(pool.seq_len(0)==n,"packed import length");
+    pool.export_rows_packed(0,0,n,k2.data(),v2.data());
+    expect_true(k==k2 && v==v2,"packed roundtrip byte parity");
+    cudaFree(d);
+}
 int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    setvbuf(stderr, nullptr, _IONBF, 0);
     int count = 0;
     if (cudaGetDeviceCount(&count) != cudaSuccess || count < 1) {
         std::printf("poly_basinkv_test: no GPU available (skipping)\n");
@@ -1075,6 +1098,7 @@ int main() {
     std::printf("poly_basinkv_test: running on GPU 0 (%s, CC %d.%d)\n", prop.name, prop.major, prop.minor);
 
     test_packed_q4_storage();
+    try { test_packed_roundtrip(); } catch (const std::exception& e) { std::fprintf(stderr, "packed test exception: %s\n", e.what()); return 1; }
     test_quest_index_and_scoring();
     test_sphere_index_and_scoring();
     test_topk_successor_eviction();

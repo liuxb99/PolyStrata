@@ -67,7 +67,8 @@ BasinIndexMode basinkv_parse_index_mode(const std::string& name) {
 BasinHostQuant basinkv_parse_host_quant(const std::string& name) {
     if (name == "int8") return BasinHostQuant::kInt8;
     if (name == "wht_int4" || name == "wht4") return BasinHostQuant::kWhtInt4;
-    throw std::invalid_argument("--basinkv-kv-quant " + name + ": unknown format (use int8 or wht_int4)");
+    if (name == "q4_0" || name == "q4" || name == "packed_q4") return BasinHostQuant::kPackedQ4;
+    throw std::invalid_argument("--basinkv-kv-quant " + name + ": unknown format (use int8, wht_int4 or q4_0)");
 }
 
 const char* basinkv_index_mode_name(BasinIndexMode mode) noexcept {
@@ -75,7 +76,11 @@ const char* basinkv_index_mode_name(BasinIndexMode mode) noexcept {
 }
 
 const char* basinkv_host_quant_name(BasinHostQuant mode) noexcept {
-    return mode == BasinHostQuant::kWhtInt4 ? "wht_int4" : "int8";
+    switch (mode) {
+        case BasinHostQuant::kWhtInt4:  return "wht_int4";
+        case BasinHostQuant::kPackedQ4: return "q4_0";
+        default:                        return "int8";
+    }
 }
 
 void basinkv_validate_config(const BasinKvConfig& cfg) {
@@ -106,6 +111,10 @@ void basinkv_validate_config(const BasinKvConfig& cfg) {
         !basinkv_wht_dim_supported(cfg.head_dim)) {
         throw std::invalid_argument("BasinKV: SphereIndex / WHT-INT4 require head_dim in {64, 128, 192, 256, 320, 512}");
     }
+    if (cfg.host_quant == BasinHostQuant::kPackedQ4 && cfg.head_dim % 32 != 0)
+        throw std::invalid_argument("BasinKV: packed Q4_0 host KV requires head_dim to be a multiple of 32");
+    if (cfg.host_quant == BasinHostQuant::kPackedQ4 && cfg.index_mode != BasinIndexMode::kQuestInt8)
+        throw std::invalid_argument("BasinKV: packed Q4_0 host KV currently requires the quest index mode");
 }
 
 BasinKvFootprint basinkv_estimate_footprint(const BasinKvConfig& cfg) noexcept {
@@ -122,8 +131,11 @@ BasinKvFootprint basinkv_estimate_footprint(const BasinKvConfig& cfg) noexcept {
     const size_t C  = static_cast<size_t>(cfg.transfer_cap);
     const size_t plan_cap = std::max<size_t>(C, static_cast<size_t>(kMaxTransferCap));
 
-    // FP16 hot slab: K and V, [W * B, H_kv, D] per layer
-    fp.gpu_hot_kv_bytes = L * 2u * W * B * Hk * D * sizeof(uint16_t);
+    // Hot slab: FP16 [W * B, H_kv, D] rows, or canonical packed Q4_0 blocks (18 B per 32 values)
+    if (cfg.host_quant == BasinHostQuant::kPackedQ4)
+        fp.gpu_hot_kv_bytes = L * 2u * W * B * Hk * ((D / 32u) * 18u);
+    else
+        fp.gpu_hot_kv_bytes = L * 2u * W * B * Hk * D * sizeof(uint16_t);
 
     // GPU block summary index
     if (cfg.index_mode == BasinIndexMode::kSphereInt4) {
@@ -167,6 +179,7 @@ void BasinKvPool::init(const BasinKvConfig&) {
 void BasinKvPool::destroy() {}
 bool BasinKvPool::is_initialized() const noexcept { return false; }
 bool BasinKvPool::is_using_uva() const noexcept { return false; }
+bool BasinKvPool::packed() const noexcept { return false; }
 const BasinKvConfig& BasinKvPool::config() const noexcept { return impl_->cfg; }
 BasinKvFootprint BasinKvPool::footprint() const noexcept { return {}; }
 void BasinKvPool::reset_all(void*) {}
@@ -208,6 +221,15 @@ void BasinKvPool::export_rows_f16(int32_t, int32_t, int32_t, uint16_t*, uint16_t
     throw std::runtime_error("BasinKV is not supported on this backend");
 }
 void BasinKvPool::import_rows_f16(int32_t, const uint16_t*, const uint16_t*, int32_t, int32_t, void*) {
+    throw std::runtime_error("BasinKV is not supported on this backend");
+}
+void BasinKvPool::materialize_range_packed(int32_t, int32_t, int32_t, void*, void*, void*) {
+    throw std::runtime_error("BasinKV is not supported on this backend");
+}
+void BasinKvPool::export_rows_packed(int32_t, int32_t, int32_t, void*, void*, void*) {
+    throw std::runtime_error("BasinKV is not supported on this backend");
+}
+void BasinKvPool::import_rows_packed(int32_t, const void*, const void*, int32_t, int32_t, void*) {
     throw std::runtime_error("BasinKV is not supported on this backend");
 }
 void BasinKvPool::score_layer_f32(int32_t, const float*, float*, void*) {

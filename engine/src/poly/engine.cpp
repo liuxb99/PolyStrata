@@ -2573,8 +2573,8 @@ std::unique_ptr<Engine> Engine::open(const Options& o) {
         if (o.kv_resident > 0)
             throw std::runtime_error("--basinkv cannot be combined with --kv-resident");
         if (o.kv_format != KvFmt::kFp16 && o.kv_format != KvFmt::kAuto)
-            throw std::runtime_error("--basinkv uses its own FP16 hot slab + quantized host tier; omit --kv (use "
-                                     "--basinkv-kv-quant int8|wht_int4)");
+            throw std::runtime_error("--basinkv uses its own hot slab and host format; omit --kv (use "
+                                     "--basinkv-kv-quant int8|wht_int4|q4_0)");
         if (o.batch > 0)
             throw std::runtime_error("--basinkv does not support --batch > 0 in v1");
         if (inkling && !o.draft_model.empty())
@@ -2584,7 +2584,7 @@ std::unique_ptr<Engine> Engine::open(const Options& o) {
         if (o.basinkv_cap < 1 || o.basinkv_cap > 64)
             throw std::runtime_error("--basinkv-cap must be between 1 and 64");
         (void) basinkv_parse_index_mode(o.basinkv_index);
-        (void) basinkv_parse_host_quant(o.basinkv_kv_quant);
+        if (basinkv_parse_host_quant(o.basinkv_kv_quant) == BasinHostQuant::kPackedQ4 && !qwen4) throw std::runtime_error("Packed Q4 BasinKV currently requires Qwen4");
         if (!std::isfinite(o.basinkv_alpha) || (o.basinkv_alpha >= 0.f && o.basinkv_alpha > 1.f))
             throw std::runtime_error("--basinkv-alpha must be < 0 (auto) or in [0, 1]");
         if (!std::isfinite(o.basinkv_beta) || o.basinkv_beta < 0.f)

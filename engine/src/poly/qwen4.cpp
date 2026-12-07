@@ -781,8 +781,9 @@ void Qwen4::alloc_caches() {
                      fp.gpu_total_bytes * mib, fp.gpu_hot_kv_bytes * mib, fp.gpu_index_bytes * mib,
                      fp.gpu_meta_bytes * mib, fp.host_pinned_bytes * mib);
         basin_stage_rows_ = std::min(opt_.max_context, std::max(4096, rows_));
-        basin_stage_k_ = (uint16_t*) dmalloc((size_t) basin_stage_rows_ * row, "BasinKV prefill stage K");
-        basin_stage_v_ = (uint16_t*) dmalloc((size_t) basin_stage_rows_ * row, "BasinKV prefill stage V");
+        const size_t basin_row = basinkv_->packed() ? (size_t) n_kv_ * (head_dim_ / 32) * sizeof(block_q4_0) : row;
+        basin_stage_k_ = (uint16_t*) dmalloc((size_t) basin_stage_rows_ * basin_row, "BasinKV prefill stage K");
+        basin_stage_v_ = (uint16_t*) dmalloc((size_t) basin_stage_rows_ * basin_row, "BasinKV prefill stage V");
     }
 
     // Ensure score_ holds both dense attention scores and QSA split-K partial buffers (<= 16 rows).
@@ -1029,7 +1030,7 @@ void Qwen4::assign_scratch() {
 #if defined(STRATA_GPU_METAL) || defined(STRATA_USE_HIP)
     score_ = fbuf(score_floats_);
 #endif
-    if (buf_rows_ >= kStageRows && codes_read()) {
+    if (buf_rows_ >= kStageRows && (codes_read() || (basinkv_ && basinkv_->packed()))) {
         work_halves_ = kQ8WorkRows * (size_t) n_kv_ * (size_t) head_dim_;
         q8w_ = fbuf((2 * work_halves_ + 1) / 2);
     }
@@ -2215,12 +2216,15 @@ void Qwen4::attn_basinkv_exact(CacheSlot& S, int64_t pos, int n, const float* q,
     const bool fd = fdec_ && pos >= fdec_from_;
     float* acc_ml = part_ml_;
     float* piece_ml = part_ml_ + 2 * (size_t) n * n_head_;
-    const Kvq8 empty_q8{};
+    const bool packed = basinkv_->packed();
+    const Kvq8 pk = packed ? Kvq8{nullptr, nullptr, 0, 0, (block_q4_0*) basin_stage_k_} : Kvq8{};
+    const Kvq8 pv = packed ? Kvq8{nullptr, nullptr, 0, 0, (block_q4_0*) basin_stage_v_} : Kvq8{};
 
     for (int64_t r0 = 0; r0 < total; r0 += basin_stage_rows_) {
         const int m = (int) std::min<int64_t>(total - r0, basin_stage_rows_);
         const bool first_piece = (r0 == 0);
-        basinkv_->materialize_range_f16(S.basin_layer, (int32_t) r0, m, basin_stage_k_, basin_stage_v_, st_);
+        if (packed) basinkv_->materialize_range_packed(S.basin_layer, (int32_t) r0, m, basin_stage_k_, basin_stage_v_, st_);
+        else basinkv_->materialize_range_f16(S.basin_layer, (int32_t) r0, m, basin_stage_k_, basin_stage_v_, st_);
 
         const int t0 = (int) std::clamp<int64_t>(r0 - pos, 0, n);
         const int t1 = (int) std::clamp<int64_t>(r0 + m - pos, 0, n);
@@ -2230,7 +2234,7 @@ void Qwen4::attn_basinkv_exact(CacheSlot& S, int64_t pos, int n, const float* q,
             const float* q_sub = q + (size_t) t0 * hq;
             float* dst_out = first_piece ? (out + (size_t) t0 * hq) : part_out_;
             float* dst_ml = first_piece ? (acc_ml + 2 * (size_t) t0 * n_head_) : piece_ml;
-            attn_piece(q_sub, basin_stage_k_, basin_stage_v_, empty_q8, empty_q8, (pos + t0) - r0, n_causal, false,
+            attn_piece(q_sub, packed ? nullptr : basin_stage_k_, packed ? nullptr : basin_stage_v_, pk, pv, (pos + t0) - r0, n_causal, false,
                        dst_out, dst_ml, fd);
             if (!first_piece)
                 merge_attn_piece(out + (size_t) t0 * hq, acc_ml + 2 * (size_t) t0 * n_head_, part_out_, piece_ml,
@@ -2240,7 +2244,7 @@ void Qwen4::attn_basinkv_exact(CacheSlot& S, int64_t pos, int n, const float* q,
             const float* q_sub = q + (size_t) t1 * hq;
             float* dst_out = first_piece ? (out + (size_t) t1 * hq) : part_out_;
             float* dst_ml = first_piece ? (acc_ml + 2 * (size_t) t1 * n_head_) : piece_ml;
-            attn_piece(q_sub, basin_stage_k_, basin_stage_v_, empty_q8, empty_q8, (int64_t) m - n_full, n_full, true,
+            attn_piece(q_sub, packed ? nullptr : basin_stage_k_, packed ? nullptr : basin_stage_v_, pk, pv, (int64_t) m - n_full, n_full, true,
                        dst_out, dst_ml, fd);
             if (!first_piece)
                 merge_attn_piece(out + (size_t) t1 * hq, acc_ml + 2 * (size_t) t1 * n_head_, part_out_, piece_ml,
@@ -2261,6 +2265,11 @@ void Qwen4::attn_basinkv(Block& B, CacheSlot& S, int, int64_t pos, int n) {
     const int res = basinkv_->resident_tokens();
     uint16_t* hk = basinkv_->hot_k(S.basin_layer);
     uint16_t* hv = basinkv_->hot_v(S.basin_layer);
+    const bool packed = basinkv_->packed();
+    const Kvq8 pk = packed ? Kvq8{nullptr, nullptr, 0, 0, (block_q4_0*) hk} : Kvq8{};
+    const Kvq8 pv = packed ? Kvq8{nullptr, nullptr, 0, 0, (block_q4_0*) hv} : Kvq8{};
+    if (packed) { hk = nullptr; hv = nullptr; }
+
 
     if (graph_cap) {
         if (n != 1) throw std::logic_error("BasinKV graph capture supports single-token decode only");
@@ -2268,7 +2277,10 @@ void Qwen4::attn_basinkv(Block& B, CacheSlot& S, int, int64_t pos, int n) {
         const long long* d_epos = basinkv_->d_eff_pos(S.basin_layer);
         const int eff_room = pos < res ? std::min({room(1), res, opt_.max_context}) : std::min(res, opt_.max_context);
         const int64_t bucket_pos = pos < res ? pos : (int64_t) res - 1;
-        if (!(fdec_ && bucket_pos >= fdec_from_ &&
+        if (packed && !(fdec_ && bucket_pos >= fdec_from_ && fdec_q8(q_, pk, pv, pos, 1, d_epos, eff_room, att_, head_dim_, n_head_, n_kv_, attn_scale_, score_, score_floats_, st_)))
+            attend(q_, nullptr, nullptr, pos, 1, score_, chunk_, att_, head_dim_, n_head_, n_kv_, attn_scale_, st_, 0, 0, false,
+                   d_epos, eff_room, 0, pk, pv, nullptr, score_floats_);
+        else if (!packed && !(fdec_ && bucket_pos >= fdec_from_ &&
               fdec_f16(q_, hk, hv, pos, 1, d_epos, eff_room, att_, head_dim_, n_head_, n_kv_, attn_scale_, score_,
                        score_floats_, st_)))
             attend(q_, hk, hv, pos, 1, score_, chunk_, att_, head_dim_, n_head_, n_kv_, attn_scale_, st_, 0, 0, false,
@@ -2277,7 +2289,10 @@ void Qwen4::attn_basinkv(Block& B, CacheSlot& S, int, int64_t pos, int n) {
     } else if (n == 1) {
         attn_store(B, S, pos, 1);
         const int64_t epos = basinkv_->effective_pos(pos);
-        if (!(fdec_ && epos >= fdec_from_ &&
+        if (packed && !(fdec_ && epos >= fdec_from_ && fdec_q8(q_, pk, pv, epos, 1, nullptr, 0, att_, head_dim_, n_head_, n_kv_, attn_scale_, score_, score_floats_, st_)))
+            attend(q_, nullptr, nullptr, epos, 1, score_, chunk_, att_, head_dim_, n_head_, n_kv_, attn_scale_, st_, 0, 0, false,
+                   nullptr, 0, 0, pk, pv, nullptr, score_floats_);
+        else if (!packed && !(fdec_ && epos >= fdec_from_ &&
               fdec_f16(q_, hk, hv, epos, 1, nullptr, 0, att_, head_dim_, n_head_, n_kv_, attn_scale_, score_,
                        score_floats_, st_)))
             attend(q_, hk, hv, epos, 1, score_, chunk_, att_, head_dim_, n_head_, n_kv_, attn_scale_, st_, 0, 0, false,
@@ -2285,7 +2300,9 @@ void Qwen4::attn_basinkv(Block& B, CacheSlot& S, int, int64_t pos, int n) {
         basinkv_->submit_lookahead_f32(S.basin_layer, q_, st_);
     } else if (pos + n <= res) {
         attn_store(B, S, pos, n);
-        if (n >= kStageRows) {
+        if (packed) {
+            attn_piece(q_, nullptr, nullptr, pk, pv, pos, n, false, att_, nullptr, fdec_ && pos >= fdec_from_);
+        } else if (n >= kStageRows) {
             if (!(fattn_ && fattn_f16(q_, hk, hv, pos, n, att_, head_dim_, n_head_, n_kv_, attn_scale_, score_,
                                       score_floats_, st_)))
                 attend_batch(blas_, q_, hk, hv, pos, n, score_, score_floats_, awork_, att_, head_dim_, n_head_, n_kv_,
@@ -2317,7 +2334,10 @@ void Qwen4::attn_basinkv(Block& B, CacheSlot& S, int, int64_t pos, int n) {
             const int64_t epos = basinkv_->effective_pos(cur_pos);
             const float* q_seg = q_ + (size_t) off * hq_stride;
             float* out_seg = att_ + (size_t) off * hq_stride;
-            if (!(fdec_ && epos >= fdec_from_ &&
+            if (packed)
+                attend(q_seg, nullptr, nullptr, epos, seg_n, score_, chunk_, out_seg, head_dim_, n_head_, n_kv_, attn_scale_, st_,
+                       0, 0, false, nullptr, 0, 0, pk, pv, nullptr, score_floats_);
+            else if (!packed && !(fdec_ && epos >= fdec_from_ &&
                   fdec_f16(q_seg, hk, hv, epos, seg_n, nullptr, 0, out_seg, head_dim_, n_head_, n_kv_, attn_scale_,
                            score_, score_floats_, st_)))
                 attend(q_seg, hk, hv, epos, seg_n, score_, chunk_, out_seg, head_dim_, n_head_, n_kv_, attn_scale_, st_,
@@ -3261,7 +3281,7 @@ void Qwen4::sync_hot_ring(int64_t pos) {
 }
 
 size_t Qwen4::card_row_bytes() const {
-    if (basinkv_on()) return (size_t) n_attn_slots_ * 2 * (size_t) n_kv_ * head_dim_ * sizeof(uint16_t);
+    if (basinkv_on()) return (size_t) n_attn_slots_ * 2 * (size_t) n_kv_ * (basinkv_->packed() ? (head_dim_ / 32) * sizeof(block_q4_0) : head_dim_ * sizeof(uint16_t));
     size_t kv_b = 0;
     if (opt_.kv_format == KvFmt::kQ4_0)
         kv_b = (size_t) n_attn_slots_ * 2 * (size_t) n_kv_ * (head_dim_ / 32) * sizeof(block_q4_0);
@@ -3282,10 +3302,11 @@ void Qwen4::save_card_rows(int64_t first, int64_t n, uint8_t* dst) {
     if (n == 0) return;
 
     if (basinkv_on()) {
-        const size_t row = (size_t) n_kv_ * head_dim_ * sizeof(uint16_t), bytes = (size_t) n * row;
+        const size_t row = (size_t) n_kv_ * (basinkv_->packed() ? (head_dim_ / 32) * sizeof(block_q4_0) : head_dim_ * sizeof(uint16_t)), bytes = (size_t) n * row;
         for (const CacheSlot& B : slots_) {
             if (B.basin_layer < 0) continue;
-            basinkv_->export_rows_f16(B.basin_layer, (int32_t) first, (int32_t) n,
+            if (basinkv_->packed()) basinkv_->export_rows_packed(B.basin_layer, (int32_t) first, (int32_t) n, dst, dst + bytes, st_);
+            else basinkv_->export_rows_f16(B.basin_layer, (int32_t) first, (int32_t) n,
                                       (uint16_t*) dst, (uint16_t*) (dst + bytes), st_);
             dst += 2 * bytes;
         }
@@ -3367,13 +3388,14 @@ void Qwen4::load_card_rows(const uint8_t* src, int64_t from, int64_t count, int6
     if (n == 0) return;
 
     if (basinkv_on()) {
-        const size_t row = (size_t) n_kv_ * head_dim_ * sizeof(uint16_t);
+        const size_t row = (size_t) n_kv_ * (basinkv_->packed() ? (head_dim_ / 32) * sizeof(block_q4_0) : head_dim_ * sizeof(uint16_t));
         const size_t sk = (size_t) (first - from) * row, all = (size_t) count * row;
         for (const CacheSlot& B : slots_) {
             if (B.basin_layer < 0) continue;
             const uint16_t* k_src = (const uint16_t*) (src + sk);
             const uint16_t* v_src = (const uint16_t*) (src + all + sk);
-            basinkv_->import_rows_f16(B.basin_layer, k_src, v_src, (int32_t) first, (int32_t) n, st_);
+            if (basinkv_->packed()) basinkv_->import_rows_packed(B.basin_layer, k_src, v_src, (int32_t) first, (int32_t) n, st_);
+            else basinkv_->import_rows_f16(B.basin_layer, k_src, v_src, (int32_t) first, (int32_t) n, st_);
             src += 2 * all;
         }
         return;
