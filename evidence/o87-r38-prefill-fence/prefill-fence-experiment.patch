@@ -1,0 +1,17 @@
+diff --git a/engine/src/poly/engine.cpp b/engine/src/poly/engine.cpp
+index f3f1a83..862c66d 100644
+--- a/engine/src/poly/engine.cpp
++++ b/engine/src/poly/engine.cpp
+@@ -11104,6 +11104,12 @@ void Engine::eval(const int32_t* tokens, int n, bool want_logits) {
+     // behind the logits: the caller has them while the card does this
+     if (draft_) draft_rows(tokens, ahead_pos_ == pos_ && tokens[0] == ahead_tok_ ? 1 : 0, n);
+     on_eval_done(pos_, n);
++    // Opt-in single-stream diagnostic; do not change cache format or row layout.
++    static const bool probe_prefill_fence = [] {
++        const char* v = std::getenv("STRATA_DIAG_PREFILL_FENCE");
++        return v && v[0] == '1' && v[1] == '\0';
++    }();
++    if (probe_prefill_fence && n > 1 && !want_logits) sync_st("diag prefill fence");
+     pos_ += n;
+     stats_.tokens += n;
+ }
