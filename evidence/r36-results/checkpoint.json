@@ -1,17 +1,21 @@
 {
-  "status": "PARTIAL",
-  "round": "R36",
-  "validated": [
-    "R34 versus R35: 3 repeats each, 256 exact native Q4 tokens per run",
-    "One genuine English R34 versus R35 pilot: 13.79 versus 12.75 tokens/s, outputs diverged at generated token index 71"
-  ],
-  "next": [
-    "Finish real Chinese, English and code R28 versus R35, three repeats per arm",
-    "Check same-binary MTP-on/off repeatability before interpreting rates",
-    "Profile CUDA kernels, PCIe transfers and expert routing; tune the 4-7 GiB board targets",
-    "Validate single and four concurrent HTTP on the same real workloads"
-  ],
-  "targets_single_decode_tokens_per_second": [25, 30],
-  "production": "Original R35, no new deployment",
-  "report": "evidence/r36-results/README.md"
+    "status":  "PARTIAL",
+    "round":  "R36",
+    "validated":  [
+                      "R34 versus R35: 3 repeats each, 256 exact native Q4 tokens per run",
+                      "One genuine English R34 versus R35 pilot: 13.79 versus 12.75 tokens/s, outputs diverged at generated token index 71",
+                      "R28 source rebuild versus original R35, 18 actual 256-token Chinese, English and C++ trials",
+                      "R35 real medians 13.46, 12.26, 11.94 tok/s; within-arm greedy continuations were not deterministic"
+                  ],
+    "next":  [
+                 "R37 full-model Decode-specific Nsight trace",
+                 "Same-binary repeated MTP versus no-MTP with fixed token prefixes or replay",
+                 "Budget sweep and true HTTP single and 4 requests"
+             ],
+    "targets_single_decode_tokens_per_second":  [
+                                                    25,
+                                                    30
+                                                ],
+    "production":  "Original R35, no new deployment",
+    "report":  "evidence/r36-results/r28-r35-real-matrix.md"
 }

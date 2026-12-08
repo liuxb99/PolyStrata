@@ -41,9 +41,15 @@ def receipt(root, arm, iteration):
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("directory", type=Path)
+    cli.add_argument("--r28-sha", help="Verified detached MSVC rebuild SHA-256")
     cli.add_argument("--repeats", type=int, choices=(1, 3), default=3)
     args = cli.parse_args()
     root = args.directory
+    if args.r28_sha:
+        if not re.fullmatch(r"[0-9a-f]{64}", args.r28_sha):
+            cli.error("--r28-sha is not a SHA-256 digest")
+        del EXPECTED["r34"]
+        EXPECTED["r28"] = args.r28_sha
     prompt = root / "prompt-1024.ids"
     ids = prompt.read_text(encoding="ascii").split(",")
     if len(ids) != 1024:
@@ -54,11 +60,24 @@ def main():
               for key in ("decode_tps", "prefill_tps", "wall_s", "cpu_experts_ms_token", "router_wait_ms_token")}
         for arm in EXPECTED
     }
+    def ids_for(arm, iteration):
+        with (root / f"{arm}-{iteration}.stdout.txt").open(encoding="ascii") as stream:
+            return next(line.strip().split(",") for line in stream
+                        if re.fullmatch(r"\d+(?:,\d+)+", line.strip()))
+
+    def prefix(x, y):
+        return next((i for i,(a,b) in enumerate(zip(x,y)) if a!=b), len(x))
+
+    arms = list(EXPECTED)
+    within = {a: len({r["generated_ids_sha256"] for r in rows if r["arm"] == a}) for a in arms}
+    paired_prefix = [prefix(ids_for(arms[0],i),ids_for(arms[1],i))
+                     for i in range(1,args.repeats+1)]
     print(json.dumps({
         "prompt_sha256": digest(prompt), "prompt_unique_token_ids": len(set(ids)),
         "repeats_per_arm": args.repeats, "cpu_expert_budget_mib": 4096, "mtp_window": 4,
         "identical_generated_ids": len({r["generated_ids_sha256"] for r in rows}) == 1,
-        "median": medians, "runs": rows,
+        "median": medians, "runs": rows, "unique_continuations_per_arm": within,
+        "paired_shared_prefix_tokens": paired_prefix,
     }, indent=2, sort_keys=True))
 
 if __name__ == "__main__":
