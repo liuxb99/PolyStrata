@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""A real one-request localhost 8081 smoke after a passing bounded Qwen4 CLI run."""
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import secrets
+import signal
+import subprocess as sp
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib.error import URLError
+from urllib.request import Request, urlopen
+
+HERE=Path(__file__).resolve().parent
+S=importlib.util.spec_from_file_location("mac_initial_guard", HERE/"run-first-qwen4-metal.py")
+guard=importlib.util.module_from_spec(S)
+S.loader.exec_module(guard)
+
+def tree(root):
+    raw=sp.check_output(["ps","-axo","pid=,ppid="],text=True)
+    rows=[tuple(map(int,line.split())) for line in raw.splitlines()]
+    found={root}
+    while True:
+        merged=found|{i for i,p in rows if p in found}
+        if merged==found:
+            return found
+        found=merged
+
+def send(path,key,payload=None):
+    headers={"Authorization":"Bearer "+key}
+    body=None
+    if payload is not None:
+        body=json.dumps(payload).encode()
+        headers["Content-Type"]="application/json"
+    return urlopen(Request("http://127.0.0.1:8081"+path,data=body,headers=headers),timeout=4)
+
+def obj(path,key,payload=None):
+    with send(path,key,payload) as r:
+        return json.load(r)
+
+def stop_group(proc,force=False):
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid,signal.SIGKILL if force else signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+def main():
+    cli=argparse.ArgumentParser()
+    cli.add_argument("verified_model_dir",type=Path)
+    cli.add_argument("passed_cli_dir",type=Path)
+    cli.add_argument("output_dir",type=Path)
+    a=cli.parse_args()
+    base=guard.BASE
+    if sp.check_output(["git","-C",str(base),"branch","--show-current"],text=True).strip()!="rd/mac-polystrata-metal":
+        raise RuntimeError("Wrong worktree")
+    engine=(base/"build-macos-metal/strata-poly").resolve(strict=True)
+    physical=(base/".local-r01/footprint-probe").resolve(strict=True)
+    weights=(a.verified_model_dir/guard.MODEL_NAMES[0]).resolve(strict=True)
+    tokenizer=(a.verified_model_dir/"tokenizer").resolve(strict=True)
+    (a.verified_model_dir/"transfer-receipt.json").resolve(strict=True)
+    prev=a.passed_cli_dir.resolve(strict=True)
+    if not (tokenizer/"vocab.json").is_file():
+        raise RuntimeError("No exact Qwen4 tokenizer")
+    tested=json.loads((prev/"command.json").read_text())
+    samples=json.loads((prev/"resource.json").read_text())
+    if (tested[0]!=str(engine) or tested[tested.index("--model")+1]!=str(weights)
+        or not samples or max(x["child_footprint_bytes"] for x in samples)>26_000_000_000):
+        raise RuntimeError("CLI regression evidence or 32K headroom is insufficient")
+    if "Qwen4 q4_0 KV cache" not in (prev/"stderr.txt").read_text(errors="replace"):
+        raise RuntimeError("No real native-packed Qwen4 model load evidence")
+    if not re.search(r"(?m)^\d+(?:,\d+)+$",(prev/"stdout.txt").read_text()):
+        raise RuntimeError("No real CLI output token evidence")
+    if sp.run(["lsof","-nP","-iTCP:8081","-sTCP:LISTEN","-t"],stdout=sp.DEVNULL).returncode==0:
+        raise RuntimeError("8081 is already occupied")
+    before=guard.state()
+    time.sleep(3)
+    now=guard.state()
+    if min(before[1],now[1])<80 or now[0]>before[0]+16:
+        raise RuntimeError("No stable preflight memory headroom")
+    out=a.output_dir.resolve()
+    out.mkdir(mode=0o700,parents=False,exist_ok=False)
+    config=out/"test-config.json"
+    cfg={"exe":str(engine),"args":["--model",str(weights),"--kv","q4_0","--no-draft","--no-gpu-experts",
+         "--max-context","32768","--prompt-batch","32","--threads","8"],
+         "cwd":str(base),"tokenizer":str(tokenizer),"model_name":"dot-qwen4-metal-check",
+         "arch":"qwen4exp","backend":"metal","parallel":1,"log":str(out/"engine.log")}
+    config.write_text(json.dumps(cfg,indent=2)+"\n")
+    # Deliberately do not inherit any production API key. No secret enters the command or repo.
+    key=secrets.token_urlsafe(24)
+    env=os.environ.copy();env["STRATA_API_KEY"]=key
+    args=[sys.executable,str(base/"terminal/serve/server.py"),"--engine","strata","--config",str(config),
+          "--host","127.0.0.1","--port","8081","--offline","--lazy"]
+    aborted=[]
+    history=[]
+    alive=threading.Event()
+    start=time.monotonic()
+    report={}
+    with (out/"server.log").open("w") as log:
+        proc=sp.Popen(args,cwd=base,env=env,stdout=log,stderr=sp.STDOUT,start_new_session=True)
+        def watch():
+            elevated=0
+            while not alive.is_set() and proc.poll() is None:
+                try:
+                    swap,free,latency=guard.state()
+                    footprints=[]
+                    for pid in tree(proc.pid):
+                        r=sp.run([str(physical),str(pid)],capture_output=True,text=True)
+                        if r.returncode==0:
+                            footprints.append(int(r.stdout))
+                        elif pid in tree(proc.pid):
+                            raise RuntimeError("Active child footprint unavailable")
+                    advanced=sum(footprints)
+                    elevated=elevated+1 if swap>now[0]+128 else 0
+                    history.append(dict(footprint_bytes=advanced,swap_mib=swap,free_pct=free,health_s=latency))
+                    if advanced>=28_500_000_000 or free<70 or elevated>=3 or time.monotonic()-start>180:
+                        raise RuntimeError("Physical footprint, pressure, swap, or runtime guard")
+                except Exception as e:
+                    aborted.append(str(e))
+                    stop_group(proc)
+                    return
+                alive.wait(0.5)
+        w=threading.Thread(target=watch,daemon=True); w.start()
+        def ensure():
+            if aborted or proc.poll() is not None: raise RuntimeError("Owned service stopped: "+str(aborted))
+        def stop_sig(sig,frame):
+            raise InterruptedError("8081 smoke interrupted")
+        signal.signal(signal.SIGTERM,stop_sig)
+        try:
+            while time.monotonic()-start<30:
+                ensure()
+                try:
+                    h=obj("/health",key)
+                    break
+                except (URLError,ConnectionError):
+                    time.sleep(0.5)
+            else:
+                raise RuntimeError("Owned 8081 never reached readiness")
+            if h.get("loaded") is not False:
+                raise RuntimeError("Unexpected owned lazy load state")
+            # One actual streaming request exercises model load and OpenAI transport.
+            # API timeout is an upper bound per read, not a reported TTFT.
+            t=time.monotonic()
+            payload={"model":cfg["model_name"],"messages":[{"role":"user","content":"In two sentences, explain why a bridge uses expansion joints."}],
+                     "max_tokens":32,"temperature":0,"stream":True,"stream_options":{"include_usage":True}}
+            fragments=[]; usage=None; done=False; first=None
+            with urlopen(Request("http://127.0.0.1:8081/v1/chat/completions",data=json.dumps(payload).encode(),
+                                 headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"}),timeout=75) as response:
+                for line in response:
+                    ensure()
+                    if not line.startswith(b"data: "):
+                        continue
+                    event=line[6:].strip()
+                    if event==b"[DONE]": done=True;break
+                    event=json.loads(event)
+                    if event.get("error"):raise RuntimeError("OpenAI stream returned an error")
+                    for ch in event.get("choices",[]):
+                        d=ch.get("delta",{})
+                        x=d.get("content") or d.get("reasoning_content")
+                        if x:
+                            if first is None:first=time.monotonic()-t
+                            fragments.append(x)
+                    usage=event.get("usage") or usage
+            if not done or not fragments or first is None:
+                raise RuntimeError("No actual streamed model result")
+            report.update(ttft_s=first,elapsed_s=time.monotonic()-t,usage=usage,fragments=len(fragments))
+            (out/"actual-response.txt").write_text("".join(fragments))
+            loaded=obj("/health",key)
+            if not loaded.get("loaded") or loaded.get("max_context")!=32768:
+                raise RuntimeError("Served engine does not confirm configured 32K context")
+            if "Qwen4 q4_0 KV cache" not in (out/"engine.log").read_text(errors="replace"):
+                raise RuntimeError("Native Q4 model cache was not reported")
+            models=obj("/v1/models",key)
+            if cfg["model_name"] not in {x["id"] for x in models["data"]}:
+                raise RuntimeError("OpenAI model listing mismatch")
+            unloaded=obj("/v1/unload",key,{});ensure()
+            if unloaded.get("status") not in ("unloaded","not loaded") or obj("/health",key).get("loaded") is not False:
+                raise RuntimeError("Model unload did not release ready state")
+            report.update(loaded_context=32768,unload_verified=True)
+        finally:
+            alive.set(); w.join(3)
+            stop_group(proc)
+            try:proc.wait(timeout=3)
+            except sp.TimeoutExpired:stop_group(proc,True);proc.wait(timeout=3)
+            (out/"resource.json").write_text(json.dumps(history,indent=2)+"\n")
+            (out/"report.json").write_text(json.dumps(dict(report,guards=aborted),indent=2)+"\n")
+    guard.state()
+    print("MAC_8081_NATIVE_Q4_OPENAI_STREAM_SMOKE_OK")
+
+if __name__=="__main__":
+    main()
