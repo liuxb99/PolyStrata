@@ -2,8 +2,9 @@
 import json,sys,math,re,hashlib
 from pathlib import Path
 root=Path(sys.argv[1])
+budget=int(sys.argv[2]) if len(sys.argv)>2 else 1024
 receipt=json.loads((root/"partial-summary.json").read_text())
-assert len(receipt)==2 and all(row["budget_mib"]==1024 and row["draft_attempt"]==0 for row in receipt)
+assert len(receipt)==2 and all(row["budget_mib"]==budget and row["draft_attempt"]==0 for row in receipt)
 follow=(root/"forced.ids").read_text().strip()
 assert hashlib.sha256(follow.encode("ascii")).hexdigest()=="6cea72b679cbc75ae6ded35c23521132a60d98e7cd036ff2cb52994c302ee409"
 def read(stem):
