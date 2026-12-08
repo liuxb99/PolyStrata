@@ -55,6 +55,7 @@ def main():
     cli.add_argument("verified_model_dir",type=Path)
     cli.add_argument("passed_cli_dir",type=Path)
     cli.add_argument("output_dir",type=Path)
+    cli.add_argument("--case", choices=("smoke","zh256"), default="smoke")
     a=cli.parse_args()
     base=guard.BASE
     if sp.check_output(["git","-C",str(base),"branch","--show-current"],text=True).strip()!="rd/mac-polystrata-metal":
@@ -148,7 +149,11 @@ def main():
             t=time.monotonic()
             payload={"model":cfg["model_name"],"messages":[{"role":"user","content":"In two sentences, explain why a bridge uses expansion joints."}],
                      "max_tokens":32,"temperature":0,"stream":True,"stream_options":{"include_usage":True}}
+            if a.case=="zh256":
+                payload["messages"]=[{"role":"user","content":"請以繁體中文解釋橋梁伸縮縫的用途。先說一句話結論，再列出熱脹冷縮、車輛行駛與維護三點。不得使用英文、HTML 或程式碼。"}]
+                payload["max_tokens"]=256
             fragments=[]; usage=None; done=False; first=None
+            visible=[]
             with urlopen(Request("http://127.0.0.1:8081/v1/chat/completions",data=json.dumps(payload).encode(),
                                  headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"}),timeout=75) as response:
                 for line in response:
@@ -161,6 +166,7 @@ def main():
                     if event.get("error"):raise RuntimeError("OpenAI stream returned an error")
                     for ch in event.get("choices",[]):
                         d=ch.get("delta",{})
+                        if d.get("content"): visible.append(d["content"])
                         x=d.get("content") or d.get("reasoning_content")
                         if x:
                             if first is None:first=time.monotonic()-t
@@ -170,6 +176,14 @@ def main():
                 raise RuntimeError("No actual streamed model result")
             report.update(ttft_s=first,elapsed_s=time.monotonic()-t,usage=usage,fragments=len(fragments))
             (out/"actual-response.txt").write_text("".join(fragments))
+            if a.case=="zh256":
+                text="".join(visible)
+                (out/"visible-response.txt").write_text(text)
+                report.update(case=a.case,visible_cjk_chars=len(re.findall(r"[\u4e00-\u9fff]", text)),
+                              usage_counts_verified=bool(usage and 0 < usage.get("completion_tokens",0) <= 256))
+                # No numerical or semantic grade from an automatic character count.
+                if not report["usage_counts_verified"]:
+                    raise RuntimeError("Chat API did not report a valid bounded token count")
             loaded=obj("/health",key)
             if not loaded.get("loaded") or loaded.get("max_context")!=32768:
                 raise RuntimeError("Served engine does not confirm configured 32K context")

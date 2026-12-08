@@ -1,0 +1,35 @@
+{
+  "zh128": {
+    "prompt_tokens": 128,
+    "generated_tokens": 256,
+    "prefill_tok_s": 88.6,
+    "decode_tok_s": 41.25,
+    "prompt_sha256": "6df7903948990555e1206d18f316346a5aaaab0f3aa9b18e8a9b475e04a37145",
+    "output_tok_sha256": "48f69867133f5598eb19e6a46bfab1d8bb24151c39d1c417c69b0320d14cad3e",
+    "swap_min_mib": 43388.88,
+    "swap_max_mib": 43388.88,
+    "pressure_free_min_pct": 91,
+    "peak_sampled_process_footprint_bytes": 2588664144,
+    "draft_events": 0,
+    "packed_kv_bytes_per_row": 576
+  },
+  "code1024": {
+    "prompt_tokens": 1024,
+    "generated_tokens": 256,
+    "prefill_tok_s": 116.1,
+    "decode_tok_s": 41.45,
+    "prompt_sha256": "850210bca5180fc281e6666920d7cb8cf8325c37b29996ccf2d33d587ad7aeb2",
+    "output_tok_sha256": "af80c28c250eb5f2ef49b2699a8012e531e84b03540f7e1ce2878ba9bd031dc4",
+    "swap_min_mib": 43388.88,
+    "swap_max_mib": 43388.88,
+    "pressure_free_min_pct": 91,
+    "peak_sampled_process_footprint_bytes": 2599067912,
+    "draft_events": 0,
+    "packed_kv_bytes_per_row": 576
+  },
+  "scope": "Raw-token completion (not chat API); 256 output IDs verified for both cases.",
+  "quality": {
+    "zh128": "FAIL: raw output repeated English README HTML; not a usable Traditional Chinese answer.",
+    "code1024": "NOT_VERIFIED: produced code review terms but their relevance and correctness not established."
+  }
+}
