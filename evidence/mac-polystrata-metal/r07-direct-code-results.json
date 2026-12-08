@@ -1,0 +1,26 @@
+{
+  "ttft_s": 14.948790708906017,
+  "elapsed_s": 16.259521499974653,
+  "usage": {
+    "prompt_tokens": 77,
+    "completion_tokens": 55,
+    "total_tokens": 132,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "fragments": 47,
+  "finish_reason": "stop",
+  "case": "code-direct",
+  "thinking_disabled_requested": true,
+  "visible_cjk_chars": 0,
+  "usage_counts_verified": true,
+  "loaded_context": 32768,
+  "unload_verified": true,
+  "guards": [],
+  "static_clamp_spec_verified": true,
+  "output_sha256": "c4ef9a05e443e15e3cd644d012d5ce5b6033aefafda517045ab404fd36585471",
+  "scope": "Single code task; verified AST, did not execute emitted code",
+  "decode_tps": 42.0,
+  "prefill_tps": 59.4
+}
