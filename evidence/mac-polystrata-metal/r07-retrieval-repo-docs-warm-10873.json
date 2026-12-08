@@ -1,0 +1,44 @@
+{
+  "warmup_elapsed_s": 14.08305770799052,
+  "warmup_usage": {
+    "prompt_tokens": 30,
+    "completion_tokens": 2,
+    "total_tokens": 32,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "document_prompt_sha256": "d3a763e562b5a49cfdda465c045775d8048c623b1edee83917671c4c6c4424cf",
+  "ttft_s": 96.84645487496164,
+  "elapsed_s": 97.16687308298424,
+  "usage": {
+    "prompt_tokens": 10873,
+    "completion_tokens": 13,
+    "total_tokens": 10886,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "fragments": 12,
+  "finish_reason": "stop",
+  "case": "retrieval-docs-warm",
+  "thinking_disabled_requested": true,
+  "visible_cjk_chars": 0,
+  "usage_counts_verified": true,
+  "loaded_context": 32768,
+  "unload_verified": true,
+  "guards": [],
+  "expected": "7cef9524/18/32",
+  "actual": "7cef9524/18/32",
+  "model_load_s": 13.5,
+  "sampled_process_footprint_max_bytes": 3320702920,
+  "free_pct_min": 88,
+  "swap_range_mib": [
+    43340.88,
+    43340.88
+  ],
+  "prod_health_sha256": "8e7f2d953d931f53c37f9663cc834fe3d58daf3909c44e9201725e81a3a7376c",
+  "prefill_tps": 112.3,
+  "decode_tps": 40.4,
+  "scope": "Warm model, no input token reuse. One bilingual document probe, not 32K or general quality validation."
+}

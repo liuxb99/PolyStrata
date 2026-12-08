@@ -55,7 +55,7 @@ def main():
     cli.add_argument("verified_model_dir",type=Path)
     cli.add_argument("passed_cli_dir",type=Path)
     cli.add_argument("output_dir",type=Path)
-    cli.add_argument("--case", choices=("smoke","zh256","zh256-direct","zh384-direct","code-direct","retrieval-direct","retrieval-early","retrieval-650","retrieval-repo-docs","retrieval-docs-short"), default="smoke")
+    cli.add_argument("--case", choices=("smoke","zh256","zh256-direct","zh384-direct","code-direct","retrieval-direct","retrieval-early","retrieval-650","retrieval-repo-docs","retrieval-docs-short","retrieval-docs-warm"), default="smoke")
     a=cli.parse_args()
     from importlib.util import find_spec
     if find_spec("jinja2") is None:
@@ -149,6 +149,18 @@ def main():
                 raise RuntimeError("Owned 8081 never reached readiness")
             if h.get("loaded") is not False:
                 raise RuntimeError("Unexpected owned lazy load state")
+            if a.case=="retrieval-docs-warm":
+                warm_payload={"model":cfg["model_name"],"messages":[{"role":"user","content":"Reply only with the word READY."}],"max_tokens":8,"temperature":0,"stream":False,"chat_template_kwargs":{"enable_thinking":False}}
+                warm_started=time.monotonic()
+                with urlopen(Request("http://127.0.0.1:8081/v1/chat/completions",data=json.dumps(warm_payload).encode(),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"}),timeout=85) as warm_response:
+                    warm=json.load(warm_response)
+                ensure()
+                if not warm.get("choices") or warm["choices"][0]["message"].get("content","").strip()!="READY":
+                    raise RuntimeError("Expected preflight warm-up response")
+                report["warmup_elapsed_s"]=time.monotonic()-warm_started
+                report["warmup_usage"]=warm.get("usage")
+                if not obj("/health",key).get("loaded"):
+                    raise RuntimeError("Model was not resident before test")
             # One actual streaming request exercises model load and OpenAI transport.
             # API timeout is an upper bound per read, not a reported TTFT.
             t=time.monotonic()
@@ -175,11 +187,15 @@ def main():
                     row, seal = (481, "AMBER-63709")
                 records[row]=f"Record {row:04d}: deck batch 564, seal {seal}."
                 payload["messages"][0]["content"]=f"Return only the exact seal for record {row:04d}."+chr(10)+chr(10).join(records)
-            if a.case in ("retrieval-repo-docs","retrieval-docs-short"):
+            if a.case in ("retrieval-repo-docs","retrieval-docs-short","retrieval-docs-warm"):
                 from hashlib import sha256
                 parts=[("English README",(base/"README.md").read_text(encoding="utf8")),("native Q4 design note",(base/"docs/research/native_q4_cross_platform.md").read_text(encoding="utf8")),("Chinese README excerpt",(base/"README.zh-CN.md").read_text(encoding="utf8")[:6500])]
                 body="\n\n".join(f"<document label='{name}'>\n{value}\n</document>" for name,value in parts)
-                if a.case=="retrieval-docs-short":
+                if a.case=="retrieval-docs-warm":
+                    parts=[(k,v[:22000] if k=="English README" else v[:3500] if k=="Chinese README excerpt" else v) for k,v in parts]
+                    body="\n\n".join(f"<document label='{name}'>\n{value}\n</document>" for name,value in parts)
+                    assert 27500<len(body.encode())<42000
+                elif a.case=="retrieval-docs-short":
                     parts=[(k,v[:14500] if k=="English README" else v[:2500] if k=="Chinese README excerpt" else v) for k,v in parts]
                     body="\n\n".join(f"<document label='{name}'>\n{value}\n</document>" for name,value in parts)
                     assert 19500<len(body.encode())<32000
@@ -214,7 +230,7 @@ def main():
                 raise RuntimeError("No actual streamed model result")
             report.update(ttft_s=first,elapsed_s=time.monotonic()-t,usage=usage,fragments=len(fragments),finish_reason=finish)
             (out/"actual-response.txt").write_text("".join(fragments))
-            if a.case.startswith("zh") or a.case in ("code-direct","retrieval-direct","retrieval-early","retrieval-650","retrieval-repo-docs","retrieval-docs-short"):
+            if a.case.startswith("zh") or a.case in ("code-direct","retrieval-direct","retrieval-early","retrieval-650","retrieval-repo-docs","retrieval-docs-short","retrieval-docs-warm"):
                 text="".join(visible)
                 (out/"visible-response.txt").write_text(text)
                 report.update(case=a.case,thinking_disabled_requested=(payload.get("chat_template_kwargs",{}).get("enable_thinking") is False),visible_cjk_chars=len(re.findall(r"[\u4e00-\u9fff]", text)),
