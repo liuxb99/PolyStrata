@@ -1,0 +1,131 @@
+{
+    "top8":  {
+                 "top1_mismatch_positions":  [
+
+                                             ],
+                 "changed_printed_top8_rows":  0,
+                 "first_changed_printed_top8":  [
+
+                                                ],
+                 "max_shared_printed_probability_delta":  0.0,
+                 "pos191":  [
+                                [
+                                    [
+                                        628,
+                                        0.31285
+                                    ],
+                                    [
+                                        13001,
+                                        0.195961
+                                    ],
+                                    [
+                                        11121,
+                                        0.155909
+                                    ],
+                                    [
+                                        27700,
+                                        0.107753
+                                    ],
+                                    [
+                                        17614,
+                                        0.0841279
+                                    ],
+                                    [
+                                        24115,
+                                        0.0656612
+                                    ],
+                                    [
+                                        1189,
+                                        0.0190215
+                                    ],
+                                    [
+                                        37631,
+                                        0.0111903
+                                    ]
+                                ],
+                                [
+                                    [
+                                        628,
+                                        0.31285
+                                    ],
+                                    [
+                                        13001,
+                                        0.195961
+                                    ],
+                                    [
+                                        11121,
+                                        0.155909
+                                    ],
+                                    [
+                                        27700,
+                                        0.107753
+                                    ],
+                                    [
+                                        17614,
+                                        0.0841279
+                                    ],
+                                    [
+                                        24115,
+                                        0.0656612
+                                    ],
+                                    [
+                                        1189,
+                                        0.0190215
+                                    ],
+                                    [
+                                        37631,
+                                        0.0111903
+                                    ]
+                                ]
+                            ],
+                 "limitation":  "Forced replay reads host logits; original greedy device pick route is not proven identical."
+             },
+    "logs":  [
+                 {
+                     "last":  "dump pos=1278 blk=40 out_norm n=2048 sum=197.941646 abs=4143.596202 first=-1.028998 0.446431 5.376049",
+                     "dump_rows":  257335,
+                     "first":  "dump pos=0 blk=0 attn_in  n=2048 sum=-64.763118 abs=1221.142954 first=-0.143969 -0.302918 -0.108381",
+                     "sha256":  "051a6fb294a2705f9ab91a6066d6a2a0a0e3f140689c7a07709373c27966542a"
+                 },
+                 {
+                     "last":  "dump pos=1278 blk=40 out_norm n=2048 sum=197.941646 abs=4143.596202 first=-1.028998 0.446431 5.376049",
+                     "dump_rows":  257335,
+                     "first":  "dump pos=0 blk=0 attn_in  n=2048 sum=-64.763118 abs=1221.142954 first=-0.143969 -0.302918 -0.108381",
+                     "sha256":  "d9fdcdac1f402052417e12ee0e19f037fef3f98851c865785f2fc7971c10899b"
+                 }
+             ],
+    "scope":  "Existing --dump-layers synchronizes and can change execution paths; zero differences in this mode does not establish production determinism, timing-only cause, or a fix.",
+    "cases":  {
+                  "value":  [
+                                {
+                                    "case":  "budget-0-1",
+                                    "budget_mib":  0,
+                                    "cached_experts":  0,
+                                    "cache_slot_bytes":  0,
+                                    "board_before_mib":  3277,
+                                    "board_peak_mib":  5402,
+                                    "decode_tps":  8.46,
+                                    "prefill_tps":  9.2,
+                                    "draft_accept":  0,
+                                    "draft_attempt":  0,
+                                    "generated_hash":  "6cea72b679cbc75ae6ded35c23521132a60d98e7cd036ff2cb52994c302ee409",
+                                    "elapsed_s":  146.193
+                                },
+                                {
+                                    "case":  "budget-0-2",
+                                    "budget_mib":  0,
+                                    "cached_experts":  0,
+                                    "cache_slot_bytes":  0,
+                                    "board_before_mib":  3277,
+                                    "board_peak_mib":  5402,
+                                    "decode_tps":  8.29,
+                                    "prefill_tps":  9.3,
+                                    "draft_accept":  0,
+                                    "draft_attempt":  0,
+                                    "generated_hash":  "6cea72b679cbc75ae6ded35c23521132a60d98e7cd036ff2cb52994c302ee409",
+                                    "elapsed_s":  146.045
+                                }
+                            ],
+                  "Count":  2
+              }
+}
