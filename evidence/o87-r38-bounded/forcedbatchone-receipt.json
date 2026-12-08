@@ -1,0 +1,120 @@
+{
+    "scope":  "Batch 1 without dumps reproduces the debug result for this fixture. Does not imply production correctness, benefit or guarantee on other inputs.",
+    "cases":  {
+                  "value":  [
+                                {
+                                    "case":  "budget-0-1",
+                                    "budget_mib":  0,
+                                    "cached_experts":  0,
+                                    "cache_slot_bytes":  0,
+                                    "board_before_mib":  3277,
+                                    "board_peak_mib":  5402,
+                                    "decode_tps":  14.17,
+                                    "prefill_tps":  15.2,
+                                    "draft_accept":  0,
+                                    "draft_attempt":  0,
+                                    "generated_hash":  "6cea72b679cbc75ae6ded35c23521132a60d98e7cd036ff2cb52994c302ee409",
+                                    "elapsed_s":  90.023
+                                },
+                                {
+                                    "case":  "budget-0-2",
+                                    "budget_mib":  0,
+                                    "cached_experts":  0,
+                                    "cache_slot_bytes":  0,
+                                    "board_before_mib":  3277,
+                                    "board_peak_mib":  5402,
+                                    "decode_tps":  13.7,
+                                    "prefill_tps":  15.2,
+                                    "draft_accept":  0,
+                                    "draft_attempt":  0,
+                                    "generated_hash":  "6cea72b679cbc75ae6ded35c23521132a60d98e7cd036ff2cb52994c302ee409",
+                                    "elapsed_s":  90.238
+                                }
+                            ],
+                  "Count":  2
+              },
+    "top8":  {
+                 "top1_mismatch_positions":  [
+
+                                             ],
+                 "changed_printed_top8_rows":  0,
+                 "first_changed_printed_top8":  [
+
+                                                ],
+                 "max_shared_printed_probability_delta":  0.0,
+                 "pos191":  [
+                                [
+                                    [
+                                        628,
+                                        0.31285
+                                    ],
+                                    [
+                                        13001,
+                                        0.195961
+                                    ],
+                                    [
+                                        11121,
+                                        0.155909
+                                    ],
+                                    [
+                                        27700,
+                                        0.107753
+                                    ],
+                                    [
+                                        17614,
+                                        0.0841279
+                                    ],
+                                    [
+                                        24115,
+                                        0.0656612
+                                    ],
+                                    [
+                                        1189,
+                                        0.0190215
+                                    ],
+                                    [
+                                        37631,
+                                        0.0111903
+                                    ]
+                                ],
+                                [
+                                    [
+                                        628,
+                                        0.31285
+                                    ],
+                                    [
+                                        13001,
+                                        0.195961
+                                    ],
+                                    [
+                                        11121,
+                                        0.155909
+                                    ],
+                                    [
+                                        27700,
+                                        0.107753
+                                    ],
+                                    [
+                                        17614,
+                                        0.0841279
+                                    ],
+                                    [
+                                        24115,
+                                        0.0656612
+                                    ],
+                                    [
+                                        1189,
+                                        0.0190215
+                                    ],
+                                    [
+                                        37631,
+                                        0.0111903
+                                    ]
+                                ]
+                            ],
+                 "limitation":  "Forced replay reads host logits; original greedy device pick route is not proven identical."
+             },
+    "dump":  false,
+    "different_printed_top8_rows_vs_dump":  0,
+    "prefill_batch":  1
+}
