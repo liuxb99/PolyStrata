@@ -3,7 +3,7 @@
   "base": "ac75057620bf7ca2411c36456ac1a130c31d76ad",
   "R01": "PARTIAL: hardware, Metal, toolchain, production health and targeted inventory verified",
   "R02": "PARTIAL: O87 metadata and reference SHA, no competing model hash reads",
-  "R03": "NOT_TESTED: no direct verified transfer yet",
+  "R03": "PARTIAL: verified encrypted direct O87-to-Mac canary; full shard transfer waits for O87 timing",
   "R04": "PARTIAL: compiled shared core, native packed reader and sparse policy gap",
   "R05": "PASS: macOS arm64 native build and 50-case Metal kernel smoke",
   "next": [
