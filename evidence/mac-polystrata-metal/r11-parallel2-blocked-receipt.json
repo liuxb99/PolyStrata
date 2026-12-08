@@ -1,0 +1,12 @@
+{
+  "stage": "R11/R15",
+  "configured_parallel": 2,
+  "effective_argv_flag": "--batch 2",
+  "http_status": 503,
+  "first_failure": "guarded warm-up",
+  "native_engine_attempts": 3,
+  "reason": "Metal Qwen4 packed Q4 currently requires aligned heads and dense single-session --no-draft; no BasinKV, host ring or batch",
+  "guard_source": "engine/src/poly/qwen4.cpp:126",
+  "original_8080_health_sha256": "8e7f2d953d931f53c37f9663cc834fe3d58daf3909c44e9201725e81a3a7376c",
+  "result": "BLOCKED native packed-Q4 batch; two parallel=1 canaries were independent and exact but serialized. No fallback or change to original production."
+}

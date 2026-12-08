@@ -1,0 +1,54 @@
+{
+  "warmup_elapsed_s": 14.946863042074256,
+  "warmup_usage": {
+    "prompt_tokens": 30,
+    "completion_tokens": 2,
+    "total_tokens": 32,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "case": "overlap",
+  "parallel_config": 1,
+  "pair": [
+    {
+      "label": "zh",
+      "submitted_s": 15.604342542006634,
+      "first_visible_s": 16.2630372090498,
+      "done_s": 16.403150459052995,
+      "done": true,
+      "actual": "\u9752\u6749917",
+      "expected": "\u9752\u6749917",
+      "usage": {
+        "prompt_tokens": 64,
+        "completion_tokens": 6,
+        "total_tokens": 70,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      }
+    },
+    {
+      "label": "code",
+      "submitted_s": 15.604299833998084,
+      "first_visible_s": 17.125434583984315,
+      "done_s": 17.34807158401236,
+      "done": true,
+      "actual": "FERN-72950",
+      "expected": "FERN-72950",
+      "usage": {
+        "prompt_tokens": 74,
+        "completion_tokens": 9,
+        "total_tokens": 83,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      }
+    }
+  ],
+  "submit_gap_s": 4.270800855010748e-05,
+  "first_visible_windows_overlap": false,
+  "loaded_context": 32768,
+  "unload_verified": true,
+  "guards": []
+}
