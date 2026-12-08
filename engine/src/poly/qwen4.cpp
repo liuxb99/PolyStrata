@@ -120,6 +120,12 @@ void Qwen4::load_geometry() {
     n_head_ = shape_i("attention.head_count");
     n_kv_ = shape_i("attention.head_count_kv");
     head_dim_ = shape_i("attention.key_length");
+#if defined(STRATA_GPU_METAL)
+    if (opt_.kv_format == KvFmt::kQ4_0 &&
+        (head_dim_ % 32 || opt_.basinkv || kv_ring() > 0 || opt_.batch > 0 || opt_.draft))
+        throw std::runtime_error("Metal Qwen4 packed Q4 currently requires aligned heads and dense single-session --no-draft; no BasinKV, host ring or batch");
+#endif
+
     if (codes_read() && (n_kv_ * head_dim_) % 32 != 0)
         throw std::runtime_error("--kv " + std::string(opt_.kv_format == KvFmt::kQ4_0 ? "q4_0" : "q8_0") +
                                  " needs n_kv*head_dim to be a multiple of 32; got " + std::to_string(n_kv_ * head_dim_));
@@ -690,7 +696,9 @@ void Qwen4::alloc_caches() {
                 scales += 2 * width / 32;
             } else if (opt_.kv_format == KvFmt::kQ4_0) {
                 bool packed_ring = false;
-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP) && !defined(STRATA_USE_HIP)
+#if defined(STRATA_GPU_METAL)
+                packed_ring = true; // Dense packed slots only; load_geometry rejects the streamed ring.
+#elif !defined(STRATA_GPU_HIP) && !defined(STRATA_USE_HIP)
                 const char* env = std::getenv("STRATA_QWEN4_NATIVE_Q4");
                 packed_ring = env && env[0] == '1';
 #endif
@@ -1054,7 +1062,11 @@ void Qwen4::assign_scratch() {
 #if defined(STRATA_GPU_METAL) || defined(STRATA_USE_HIP)
     score_ = fbuf(score_floats_);
 #endif
-    if (buf_rows_ >= kStageRows && (codes_read() || (basinkv_ && basinkv_->packed()))) {
+    bool need_kv_workspace = codes_read() || (basinkv_ && basinkv_->packed());
+#if defined(STRATA_GPU_METAL)
+    if (opt_.kv_format == KvFmt::kQ4_0) need_kv_workspace = false;
+#endif
+    if (buf_rows_ >= kStageRows && need_kv_workspace) {
         work_halves_ = kQ8WorkRows * (size_t) n_kv_ * (size_t) head_dim_;
         q8w_ = fbuf((2 * work_halves_ + 1) / 2);
     }
@@ -1718,7 +1730,9 @@ void Qwen4::attn_store(Block& B, CacheSlot& S, int64_t pos, int n, bool kv_proj_
     if (opt_.kv_format == KvFmt::kQ4_0) {
         const int nb = kv_stride / 32;
         bool native_q4 = false;
-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP) && !defined(STRATA_USE_HIP)
+#if defined(STRATA_GPU_METAL)
+        native_q4 = true;
+#elif !defined(STRATA_GPU_HIP) && !defined(STRATA_USE_HIP)
         const char* env = std::getenv("STRATA_QWEN4_NATIVE_Q4");
         native_q4 = env && env[0] == '1';
 #endif
@@ -2499,7 +2513,12 @@ void Qwen4::attn(Block& B, CacheSlot& S, int il, int64_t pos, int n) {
     const uint16_t* vc = q8 ? nullptr : S.vals;
 
         Kvq8 sparse_k = kq8, sparse_v = vq8;
-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP) && !defined(STRATA_USE_HIP)
+#if defined(STRATA_GPU_METAL)
+        if (opt_.kv_format == KvFmt::kQ4_0) {
+            sparse_k = {}; sparse_v = {};
+            sparse_k.packed_q4 = S.k_q4; sparse_v.packed_q4 = S.v_q4;
+        }
+#elif !defined(STRATA_GPU_HIP) && !defined(STRATA_USE_HIP)
         const char* native_q4 = std::getenv("STRATA_QWEN4_NATIVE_Q4");
         if (opt_.kv_format == KvFmt::kQ4_0 && native_q4 && native_q4[0] == '1') {
             sparse_k = {}; sparse_v = {};
@@ -2526,7 +2545,7 @@ void Qwen4::attn(Block& B, CacheSlot& S, int il, int64_t pos, int n) {
         }
     } else if (n >= kStageRows) {
         uint16_t* kw = q8 ? (uint16_t*) q8w_ : nullptr;
-        uint16_t* vw = q8 ? kw + work_halves_ : nullptr;
+        uint16_t* vw = kw ? kw + work_halves_ : nullptr;
         if (!(fattn_ && (q8 ? fattn_q8(q_, sparse_k, sparse_v, pos, n, att_, head_dim_, n_head_, n_kv_, attn_scale_, score_,
                                        score_floats_, st_)
                             : fattn_f16(q_, S.keys, S.vals, pos, n, att_, head_dim_, n_head_, n_kv_, attn_scale_,
