@@ -52,6 +52,7 @@
 #endif
 
 #include "strata/core/vision_shm.hpp"
+#include "profile_range.hpp"
 
 #ifndef STRATA_VERSION
 #define STRATA_VERSION "dev"
@@ -534,6 +535,7 @@ struct Session {
                     bool prefill_only = false) {
         Result r;
         const int64_t n = (int64_t) ids.size();
+        strata::poly::ProfileRange prefill_range("poly.prefill");
         Clock::time_point t0 = Clock::now(), shown = t0;   // bringing a parked conversation back is prompt time
         engine.images(pictures.at.data(), (int) pictures.at.size());
         r.resume = kept.resume(ids);
@@ -632,12 +634,14 @@ struct Session {
         engine.end_read();
         kept.prompt_was(n);
         r.prompt_ms = ms_since(t0);
+        prefill_range.finish();
         if (std::strcmp(r.finish, "cancel") == 0) return r;
         if (prefill_only) {
             r.finish = "stop";
             return r;
         }
 
+        strata::poly::ProfileRange decode_range("poly.decode");
         t0 = Clock::now();
         std::vector<int32_t> history = kept.seq();
         std::replace_if(history.begin(), history.end(), [](int32_t t) { return t < 0; }, pad);
@@ -782,6 +786,7 @@ struct Session {
             }
         }
         r.decode_ms = ms_since(t0);
+        decode_range.finish();
         return r;
     }
 };

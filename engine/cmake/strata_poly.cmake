@@ -229,6 +229,13 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
                             src/poly/kolibri1.cpp src/poly/laguna.cpp src/poly/qwen4.cpp src/poly/qwen4.cu src/poly/inkling2.cpp src/poly/inkling2_pictures.cpp src/poly/inkling2.cu src/poly/dflash2_poly.cu src/poly/cpu_experts.cpp src/poly/kernels.cu src/poly/kernels_dsv4.cu
                             src/poly/spill.cpp src/core/conversation_memory.cpp src/core/conversation_file.cpp)
   target_include_directories(strata-poly PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${_strata_gpu_include_directories})
+  option(STRATA_POLY_NVTX "Annotate PolyStrata prefill and decode for CUDA profiling" OFF)
+  if(STRATA_POLY_NVTX)
+    if(NOT STRATA_ENABLE_CUDA)
+      message(FATAL_ERROR "STRATA_POLY_NVTX requires the CUDA toolkit")
+    endif()
+    target_compile_definitions(strata-poly PRIVATE STRATA_POLY_NVTX=1)
+  endif()
   # the driver's virtual memory calls: the attention caches grow with the conversation; on HIP they are HIP's
   # memory management calls, which the HIP runtime itself provides (hip_compat/cuda.h)
   if(STRATA_ENABLE_HIP)
