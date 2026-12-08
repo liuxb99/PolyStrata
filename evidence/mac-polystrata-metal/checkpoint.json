@@ -7,12 +7,11 @@
   "R04": "PARTIAL: compiled shared core, native packed reader and sparse policy gap",
   "R05": "PASS: macOS arm64 native build and 50-case Metal kernel smoke",
   "next": [
-    "Audit the draft-counter discrepancy without touching production",
-    "Run representative multilingual 256+ token runs after fresh headroom check",
-    "Measure actual long context and real concurrency separately"
+    "Run matched authentic Mandarin and C++ iterations with stable 8080",
+    "Check longer true context and sequence isolation separately"
   ],
   "R06": "PARTIAL: guarded loopback 8081 OpenAI streamed 32 real tokens and unload verified",
-  "R07": "PARTIAL: full-size Qwen4 GGUF single-session native Metal Packed Q4 CLI and HTTP smoke; numeric parity not tested",
+  "R07": "PARTIAL: 128\u2192256 real CLI Packed Q4, explicit no-draft and no-lookup, 27.49 tok/s one run; cross-platform numeric parity and sustained runs NOT_TESTED",
   "R08": "PARTIAL: storage ABI and direct K/V in Metal component passed",
   "R09": "PARTIAL: direct packed prefill and QSA selected-row GPU components passed",
   "R10": "PARTIAL: direct packed decode/split/ring and sparse QSA GPU components passed; real Qwen4 not run",
