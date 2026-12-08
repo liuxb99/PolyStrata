@@ -1,0 +1,27 @@
+{
+  "ttft_s": 16.31077850004658,
+  "elapsed_s": 21.83507999998983,
+  "usage": {
+    "prompt_tokens": 65,
+    "completion_tokens": 256,
+    "total_tokens": 321,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "fragments": 252,
+  "case": "zh256-direct",
+  "thinking_disabled_requested": true,
+  "visible_cjk_chars": 328,
+  "usage_counts_verified": true,
+  "loaded_context": 32768,
+  "unload_verified": true,
+  "guards": [],
+  "decode_tps": 46.3,
+  "prefill_tps": 61.4,
+  "peak_footprint_bytes": 2932139664,
+  "min_free_pct": 91,
+  "swap_mib_min": 43372.88,
+  "swap_mib_max": 43372.88,
+  "manual_quality": "Visible Traditional Chinese, partially follows prompt. Response truncates midway through traffic; requested maintenance absent. Full answer not passed."
+}

@@ -55,7 +55,7 @@ def main():
     cli.add_argument("verified_model_dir",type=Path)
     cli.add_argument("passed_cli_dir",type=Path)
     cli.add_argument("output_dir",type=Path)
-    cli.add_argument("--case", choices=("smoke","zh256","zh256-direct"), default="smoke")
+    cli.add_argument("--case", choices=("smoke","zh256","zh256-direct","zh384-direct"), default="smoke")
     a=cli.parse_args()
     from importlib.util import find_spec
     if find_spec("jinja2") is None:
@@ -152,12 +152,15 @@ def main():
             t=time.monotonic()
             payload={"model":cfg["model_name"],"messages":[{"role":"user","content":"In two sentences, explain why a bridge uses expansion joints."}],
                      "max_tokens":32,"temperature":0,"stream":True,"stream_options":{"include_usage":True}}
-            if a.case.startswith("zh256"):
+            if a.case.startswith("zh"):
                 payload["messages"]=[{"role":"user","content":"請以繁體中文解釋橋梁伸縮縫的用途。先說一句話結論，再列出熱脹冷縮、車輛行駛與維護三點。不得使用英文、HTML 或程式碼。"}]
                 payload["max_tokens"]=256
-                if a.case=="zh256-direct":
+                if a.case.endswith("-direct"):
                     payload["chat_template_kwargs"]={"enable_thinking":False}
-            fragments=[]; usage=None; done=False; first=None
+            if a.case=="zh384-direct":
+                payload["max_tokens"]=384
+                payload["messages"][0]["content"]="用繁體中文列三點，每點一句：橋梁伸縮縫如何處理溫度變化、讓車輛平順通行、以及如何維護？只回答三點，不加前言。"
+            fragments=[]; usage=None; done=False; first=None; finish=None
             visible=[]
             with urlopen(Request("http://127.0.0.1:8081/v1/chat/completions",data=json.dumps(payload).encode(),
                                  headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"}),timeout=75) as response:
@@ -170,6 +173,7 @@ def main():
                     event=json.loads(event)
                     if event.get("error"):raise RuntimeError("OpenAI stream returned an error")
                     for ch in event.get("choices",[]):
+                        finish=ch.get("finish_reason") or finish
                         d=ch.get("delta",{})
                         if d.get("content"): visible.append(d["content"])
                         x=d.get("content") or d.get("reasoning_content")
@@ -179,13 +183,13 @@ def main():
                     usage=event.get("usage") or usage
             if not done or not fragments or first is None:
                 raise RuntimeError("No actual streamed model result")
-            report.update(ttft_s=first,elapsed_s=time.monotonic()-t,usage=usage,fragments=len(fragments))
+            report.update(ttft_s=first,elapsed_s=time.monotonic()-t,usage=usage,fragments=len(fragments),finish_reason=finish)
             (out/"actual-response.txt").write_text("".join(fragments))
-            if a.case.startswith("zh256"):
+            if a.case.startswith("zh"):
                 text="".join(visible)
                 (out/"visible-response.txt").write_text(text)
-                report.update(case=a.case,thinking_disabled_requested=(a.case=="zh256-direct"),visible_cjk_chars=len(re.findall(r"[\u4e00-\u9fff]", text)),
-                              usage_counts_verified=bool(usage and 0 < usage.get("completion_tokens",0) <= 256))
+                report.update(case=a.case,thinking_disabled_requested=(a.case.endswith("-direct")),visible_cjk_chars=len(re.findall(r"[\u4e00-\u9fff]", text)),
+                              usage_counts_verified=bool(usage and 0 < usage.get("completion_tokens",0) <= payload["max_tokens"]))
                 # No numerical or semantic grade from an automatic character count.
                 if not report["usage_counts_verified"]:
                     raise RuntimeError("Chat API did not report a valid bounded token count")
