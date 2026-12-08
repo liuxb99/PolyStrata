@@ -1,0 +1,164 @@
+{
+    "status":  "PARTIAL",
+    "round":  "R37",
+    "whole_model_workload":  {
+                                 "host_kv":  "q4_0",
+                                 "prompt_tokens":  1024,
+                                 "generated_tokens":  256,
+                                 "profiled_prefill_tokens_s":  24.9,
+                                 "profiled_decode_tokens_s":  7.64
+                             },
+    "decode_timeline":  {
+                            "poly.prefill_ns":  41189388635,
+                            "poly.decode_ns":  33389004944,
+                            "kernel_union_ns":  6753028005,
+                            "copy_union_ns":  1150571125,
+                            "gpu_kernel_or_copy_union_ns":  7903575130,
+                            "copy_overlap_with_kernels_ns":  24000,
+                            "copy_not_overlapped_by_kernels_ns":  1150547125,
+                            "no_traced_kernel_or_copy_ns":  25485429814,
+                            "cpu_cuda_sync_call_union_ns":  7510112730,
+                            "copy_directions":  {
+                                                    "CUDA_MEMCPY_KIND_DTOH":  {
+                                                                                  "event_count":  23810,
+                                                                                  "event_bytes":  6899902968,
+                                                                                  "interval_union_ns":  1032309854
+                                                                              },
+                                                    "CUDA_MEMCPY_KIND_HTOD":  {
+                                                                                  "event_count":  2001,
+                                                                                  "event_bytes":  748994140,
+                                                                                  "interval_union_ns":  118261271
+                                                                              }
+                                                },
+                            "top_kernels":  [
+                                                {
+                                                    "name":  "b6_mmvq_rows_kernel",
+                                                    "calls":  3201,
+                                                    "sum_clipped_duration_ns":  1286601847
+                                                },
+                                                {
+                                                    "name":  "native_mmvq_multi_kernel",
+                                                    "calls":  15640,
+                                                    "sum_clipped_duration_ns":  821084310
+                                                },
+                                                {
+                                                    "name":  "q4_gr_up_q6k_kernel",
+                                                    "calls":  13200,
+                                                    "sum_clipped_duration_ns":  733155853
+                                                },
+                                                {
+                                                    "name":  "native_q6_k_mmvq_kernel",
+                                                    "calls":  217,
+                                                    "sum_clipped_duration_ns":  605772883
+                                                },
+                                                {
+                                                    "name":  "native_mmvq_mixed_kernel",
+                                                    "calls":  2677,
+                                                    "sum_clipped_duration_ns":  551308607
+                                                },
+                                                {
+                                                    "name":  "q4_gr_down_q8_kernel",
+                                                    "calls":  13298,
+                                                    "sum_clipped_duration_ns":  412319863
+                                                },
+                                                {
+                                                    "name":  "gemv_rows_kernel",
+                                                    "calls":  7360,
+                                                    "sum_clipped_duration_ns":  406873383
+                                                },
+                                                {
+                                                    "name":  "native_small_mmvq_kernel",
+                                                    "calls":  6570,
+                                                    "sum_clipped_duration_ns":  375923349
+                                                },
+                                                {
+                                                    "name":  "q4_gr_norm_kernel",
+                                                    "calls":  14017,
+                                                    "sum_clipped_duration_ns":  273741376
+                                                },
+                                                {
+                                                    "name":  "q4_gdn_state_reg_kernel",
+                                                    "calls":  4950,
+                                                    "sum_clipped_duration_ns":  235812819
+                                                },
+                                                {
+                                                    "name":  "topk_evict_rebind_kernel",
+                                                    "calls":  1861,
+                                                    "sum_clipped_duration_ns":  207260357
+                                                },
+                                                {
+                                                    "name":  "gemv_pair_kernel",
+                                                    "calls":  3204,
+                                                    "sum_clipped_duration_ns":  148725961
+                                                },
+                                                {
+                                                    "name":  "quest_score_fast_kernel",
+                                                    "calls":  1861,
+                                                    "sum_clipped_duration_ns":  103248723
+                                                },
+                                                {
+                                                    "name":  "native_q5_k_mmvq_kernel",
+                                                    "calls":  2029,
+                                                    "sum_clipped_duration_ns":  102619056
+                                                },
+                                                {
+                                                    "name":  "native_small_mmvq_many_kernel",
+                                                    "calls":  3650,
+                                                    "sum_clipped_duration_ns":  97183180
+                                                },
+                                                {
+                                                    "name":  "gemv_kernel",
+                                                    "calls":  2847,
+                                                    "sum_clipped_duration_ns":  87999395
+                                                },
+                                                {
+                                                    "name":  "attn_score_reg_kernel",
+                                                    "calls":  1931,
+                                                    "sum_clipped_duration_ns":  62216863
+                                                },
+                                                {
+                                                    "name":  "axpy_kernel",
+                                                    "calls":  6811,
+                                                    "sum_clipped_duration_ns":  52170101
+                                                },
+                                                {
+                                                    "name":  "q4_gr_write_kernel",
+                                                    "calls":  6811,
+                                                    "sum_clipped_duration_ns":  50750461
+                                                },
+                                                {
+                                                    "name":  "attn_value_t_kernel",
+                                                    "calls":  1931,
+                                                    "sum_clipped_duration_ns":  50711774
+                                                },
+                                                {
+                                                    "name":  "copy2_kernel",
+                                                    "calls":  7901,
+                                                    "sum_clipped_duration_ns":  50182885
+                                                },
+                                                {
+                                                    "name":  "append_decode_token_q4_kernel",
+                                                    "calls":  3126,
+                                                    "sum_clipped_duration_ns":  44492399
+                                                },
+                                                {
+                                                    "name":  "q4_gdn_conv_l2_gates_kernel",
+                                                    "calls":  4950,
+                                                    "sum_clipped_duration_ns":  37192589
+                                                },
+                                                {
+                                                    "name":  "uva_gather_q4_kernel",
+                                                    "calls":  1861,
+                                                    "sum_clipped_duration_ns":  30455875
+                                                }
+                                            ]
+                        },
+    "trace_sha256":  "f4528e577a56d488f2f36706009b0025bb884dfc712f7aca5623395d6e130c66",
+    "binary_sha256":  "2f707160d0d428242c431f2bc1994af2ab8cc9fab9624795ea4d87909c4120b5",
+    "notes":  [
+                  "Nsight instrumentation rate is not a speed result",
+                  "GPU intervals are unioned, CPU CUDA synchronization may overlap",
+                  "Kernel/copy trace gaps are not proof of a single CPU mechanism",
+                  "Exact MTP effect and expert capacity A/B are not tested here"
+              ]
+}
