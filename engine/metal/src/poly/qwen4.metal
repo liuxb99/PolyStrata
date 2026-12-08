@@ -670,6 +670,13 @@ kernel void q4_qsa_topk_kernel(constant Q4Args& a [[buffer(0)]],
     if (tid == 0u) sel_count[qi] = top_blocks * idx_block + n_tail;
 }
 
+inline float load_qsa_q4(device const void* p, ulong at) {
+    device const uchar* b=static_cast<device const uchar*>(p)+(at/32)*18;
+    const uint lane=uint(at%32);
+    const uint pair=b[2+(lane&15u)];
+    return float(*reinterpret_cast<device const half*>(b))*float(int(lane<16 ? pair&15u : pair>>4)-8);
+}
+
 template <bool IS_Q8>
 inline void load_k8(constant Q4Args& a, ulong row, int kvh, int n_kv, int dim, int d0, thread float* out8) {
     if (IS_Q8) {
@@ -681,6 +688,9 @@ inline void load_k8(constant Q4Args& a, ulong row, int kvh, int n_kv, int dim, i
         const char4 c1 = *reinterpret_cast<device const char4*>(cp + 4);
         out8[0] = float(c0.x) * sc; out8[1] = float(c0.y) * sc; out8[2] = float(c0.z) * sc; out8[3] = float(c0.w) * sc;
         out8[4] = float(c1.x) * sc; out8[5] = float(c1.y) * sc; out8[6] = float(c1.z) * sc; out8[7] = float(c1.w) * sc;
+    } else if (a.n[6]) {
+        const ulong base=(row*ulong(n_kv)+ulong(kvh))*ulong(dim)+ulong(d0);
+        for(int j=0;j<8;j++) out8[j]=load_qsa_q4(a.p[1],base+ulong(j));
     } else {
         device const half* kp = static_cast<device const half*>(a.p[1]) + row * ulong(n_kv * dim) + ulong(kvh * dim + d0);
         const half4 h0 = *reinterpret_cast<device const half4*>(kp);
@@ -698,6 +708,8 @@ inline float load_v1(constant Q4Args& a, ulong row, int kvh, int n_kv, int dim, 
         const char code = static_cast<device const char*>(a.p[5])[row * cs + ulong(kvh * dim + d)];
         const float sc = float(static_cast<device const half*>(a.p[6])[row * ss + ulong(kvh * (dim >> 5) + (d >> 5))]);
         return float(code) * sc;
+    } else if (a.n[6]) {
+        return load_qsa_q4(a.p[2],(row*ulong(n_kv)+ulong(kvh))*ulong(dim)+ulong(d));
     } else {
         return float(static_cast<device const half*>(a.p[2])[row * ulong(n_kv * dim) + ulong(kvh * dim + d)]);
     }

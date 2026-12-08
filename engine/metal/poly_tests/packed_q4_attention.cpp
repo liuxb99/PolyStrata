@@ -1,4 +1,5 @@
 #include "strata/poly/kernels.hpp"
+#include "qwen4_kernels.hpp"
 #include <cuda_runtime.h>
 
 #include <algorithm>
@@ -48,7 +49,7 @@ float val(const std::vector<block_q4_0>& a,size_t i) {
     const auto& b=a[i/32]; const unsigned l=unsigned(i%32),v=b.qs[l&15u];
     return float(std::bit_cast<_Float16>(b.d))*float(int(l<16?v&15u:v>>4)-8);
 }
-void sample(const char* name,int d,int pos,int count,int win,int ring,bool prompt) {
+void sample(const char* name,int d,int pos,int count,int win,int ring,bool prompt,bool sparse=false,bool split=false) {
     const int hk=2,hq=8,cache=ring?ring:pos+count,n=hk*d;
     const float s=1.f/std::sqrt(float(d));
     std::vector<float> k(cache*n),v(k.size()),q(count*hq*d);
@@ -68,7 +69,26 @@ void sample(const char* name,int d,int pos,int count,int win,int ring,bool promp
     Kvq8 ka,va;ka.packed_q4=pk.p;va.packed_q4=pv.p;
     // Deliberately pass null FP16/Q8 K/V and workspace: the packed branch
     // must not touch or allocate any expanded cache.
-    if(prompt)
+    std::vector<std::vector<int32_t>> selected(count);
+    for(int t=0;t<count;t++) {
+        const int hi=pos+t,lo=win?std::max(0,hi-win+1):0;
+        for(int key=lo;key<=hi;key++)
+            if(!sparse || (key%3 != 1) || key==hi) selected[t].push_back(key);
+    }
+    if(sparse) {
+        const int cap=pos+count,nchunks=(cap+63)/64;
+        std::vector<int32_t> ids(count*cap,-1),sizes(count);
+        for(int t=0;t<count;t++) {
+            sizes[t]=static_cast<int32_t>(selected[t].size());
+            std::copy(selected[t].begin(),selected[t].end(),ids.begin()+t*cap);
+        }
+        Buf<int32_t> di(ids.size()),dc(sizes.size());
+        Buf<float> part(size_t(count)*hq*nchunks*(d+2));
+        di.upload(ids);dc.upload(sizes);
+        q4_qsa_attend(dq.p,nullptr,nullptr,ka,va,di.p,cap,dc.p,dy.p,split?part.p:nullptr,
+                      split?part.n:0,d,hq,hk,count,s,ring,stream);
+        checked(cudaStreamSynchronize(stream));
+    } else if(prompt)
         attend_batch(nullptr,dq.p,nullptr,nullptr,pos,count,nullptr,0,nullptr,dy.p,
                      d,hq,hk,s,stream,win,ring,false,ka,va);
     else
@@ -82,18 +102,20 @@ void sample(const char* name,int d,int pos,int count,int win,int ring,bool promp
     double max_error=0;
     for(int t=0;t<count;t++) for(int h=0;h<hq;h++) {
         const size_t query=size_t(t*hq+h)*d; const int kp=h/(hq/hk);
-        const int hi=pos+t, lo=win?std::max(0,hi-win+1):0;
-        std::vector<double> weights(hi-lo+1); double peak=-1e99;
-        for(int r=lo;r<=hi;r++) {
+        const auto& sel=selected[t];
+        std::vector<double> weights(sel.size()); double peak=-1e99;
+        for(size_t i=0;i<sel.size();i++) {
+            const int r=sel[i];
             const size_t off=size_t((ring?r%ring:r)*hk+kp)*d;
             double dot=0;for(int j=0;j<d;j++) dot+=double(q[query+j])*val(ek,off+j);
-            weights[r-lo]=dot*s;peak=std::max(peak,weights[r-lo]);
+            weights[i]=dot*s;peak=std::max(peak,weights[i]);
         }
         double sum=0;for(double& w:weights){w=std::exp(w-peak);sum+=w;}
         for(int j=0;j<d;j++) {
-            double acc=0;for(int r=lo;r<=hi;r++) {
+            double acc=0;for(size_t i=0;i<sel.size();i++) {
+                const int r=sel[i];
                 const size_t off=size_t((ring?r%ring:r)*hk+kp)*d;
-                acc+=weights[r-lo]*val(ev,off+j);
+                acc+=weights[i]*val(ev,off+j);
             }
             if(!std::isfinite(y[query+j])) throw std::runtime_error("nonfinite result");
             max_error=std::max(max_error,std::fabs(acc/sum-y[query+j]));
@@ -110,5 +132,7 @@ int main() {
     sample("prefill",64,5,8,0,0,true);
     sample("split",128,279,1,0,0,false);
     sample("ring",256,313,1,30,32,false);
+    sample("qsa-batch",256,136,8,0,0,false,true,false);
+    sample("qsa-split-ring",256,210,2,110,128,false,true,true);
     return 0;
 }

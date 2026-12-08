@@ -415,6 +415,11 @@ void q4_qsa_attend(const float* q, const uint16_t* keys, const uint16_t* vals, K
     if (dim <= 0 || dim > 256 || (dim % 32) != 0 || G < 1 || G > 16 || n_head % n_kv != 0)
         throw std::invalid_argument("q4_qsa_attend: unsupported head geometry");
     const bool is_q8 = (kq8.codes != nullptr && vq8.codes != nullptr);
+    const bool packed = kq8.packed_q4 || vq8.packed_q4;
+    if (packed && (!kq8.packed_q4 || !vq8.packed_q4 || kq8.codes || vq8.codes ||
+                   kq8.scales || vq8.scales || kq8.rs || vq8.rs || kq8.ss || vq8.ss))
+        throw std::invalid_argument("Metal QSA packed Q4 requires canonical K and V");
+
     const int n_chunks = (sel_cap + kQsaChunk - 1) / kQsaChunk;
     const size_t acc_floats = size_t(rows) * size_t(n_head) * size_t(n_chunks) * size_t(dim);
     const size_t ml_floats = size_t(rows) * size_t(n_head) * size_t(n_chunks);
@@ -422,8 +427,8 @@ void q4_qsa_attend(const float* q, const uint16_t* keys, const uint16_t* vals, K
 
     Q4Args a;
     a.p[0] = q;
-    a.p[1] = is_q8 ? nullptr : keys;
-    a.p[2] = is_q8 ? nullptr : vals;
+    a.p[1] = packed ? static_cast<const void*>(kq8.packed_q4) : (is_q8 ? nullptr : keys);
+    a.p[2] = packed ? static_cast<const void*>(vq8.packed_q4) : (is_q8 ? nullptr : vals);
     a.p[3] = is_q8 ? kq8.codes : nullptr;
     a.p[4] = is_q8 ? kq8.scales : nullptr;
     a.p[5] = is_q8 ? vq8.codes : nullptr;
@@ -438,6 +443,7 @@ void q4_qsa_attend(const float* q, const uint16_t* keys, const uint16_t* vals, K
     a.n[3] = n_head;
     a.n[4] = n_kv;
     a.n[5] = ring;
+    a.n[6] = packed ? 1 : 0;
     a.f[0] = scale;
 
     const size_t q_b = 4ULL * size_t(rows) * size_t(n_head) * size_t(dim);
@@ -445,7 +451,8 @@ void q4_qsa_attend(const float* q, const uint16_t* keys, const uint16_t* vals, K
     const size_t cnt_b = 4ULL * size_t(rows);
 
     if (__builtin_expect(gpu::metal::prof_level() > 0, 0)) {
-        const uint64_t kv_b = is_q8 ? (2ULL * uint64_t(sel_cap) * uint64_t(n_kv) * uint64_t(dim + dim / 16))
+        const uint64_t kv_b = packed ? 2ULL * uint64_t(sel_cap) * uint64_t(n_kv) * uint64_t(dim/32) * 18ULL :
+                              is_q8 ? (2ULL * uint64_t(sel_cap) * uint64_t(n_kv) * uint64_t(dim + dim / 16))
                                     : (4ULL * uint64_t(sel_cap) * uint64_t(n_kv) * uint64_t(dim));
         gpu::metal::prof_push_hint({gpu::metal::ProfCat::Attention, 2ULL * q_b + kv_b,
                                     4ULL * uint64_t(rows) * uint64_t(n_head) * uint64_t(sel_cap) * uint64_t(dim)});
@@ -487,7 +494,7 @@ void q4_qsa_attend(const float* q, const uint16_t* keys, const uint16_t* vals, K
             gpu::metal::Access::R, gpu::metal::Access::R, gpu::metal::Access::W
         };
         const size_t s[10] = {q_b, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, ids_b, cnt_b, q_b};
-        const bool use_mma = (dim == 256 && G <= 8 && gpu::metal::optimize());
+        const bool use_mma = (!packed && dim == 256 && G <= 8 && gpu::metal::optimize());
         const char* kbatch = use_mma
             ? (is_q8 ? "q4_qsa_attend_batch_mma_q8_8" : "q4_qsa_attend_batch_mma_f16_8")
             : (is_q8 ? (G <= 8 ? "q4_qsa_attend_batch_q8_8" : "q4_qsa_attend_batch_q8_16")

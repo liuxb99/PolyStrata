@@ -14,7 +14,7 @@
   "R06": "NOT_TESTED: no eligible local small model found; 8081 not launched",
   "R07": "NOT_TESTED: O87 GGUF not yet available on Mac",
   "R08": "PARTIAL: storage ABI and direct K/V in Metal component passed",
-  "R09": "PARTIAL: eight-query packed prefill component passed",
-  "R10": "PARTIAL: decode/split/ring component passed, real Qwen4 not run",
+  "R09": "PARTIAL: direct packed prefill and QSA selected-row GPU components passed",
+  "R10": "PARTIAL: direct packed decode/split/ring and sparse QSA GPU components passed; real Qwen4 not run",
   "R11-R20": "NOT_TESTED: eight-query test is not multi-request batching"
 }
