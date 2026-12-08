@@ -1,5 +1,5 @@
 param(
- [ValidateSet("pilot","large","bounded","forcedtop")][string]$Series="pilot"
+ [ValidateSet("pilot","large","bounded","forcedtop","forcedzero")][string]$Series="pilot"
 )
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot)
@@ -34,14 +34,14 @@ function Quiet {
  if(!$h.loaded -or $h.max_context -ne 4352){throw 'Original production service not verified'}
 }
 $rows=@()
-$budgets=if($Series -eq 'pilot'){@(0,512,512,0)}elseif($Series -eq 'large'){@(512,1024,1280,1280,1024,512)}elseif($Series -eq "forcedtop"){@(1024,1024)}else{@(512,768,1024,1024,768,512)}
+$budgets=if($Series -eq 'pilot'){@(0,512,512,0)}elseif($Series -eq 'large'){@(512,1024,1280,1280,1024,512)}elseif($Series -eq "forcedtop"){@(1024,1024)}elseif($Series -eq "forcedzero"){@(0,0)}else{@(512,768,1024,1024,768,512)}
 foreach($budget in $budgets){
  $run="budget-$budget-$($rows.Count+1)"
  Quiet
  if((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory -lt 8000000){throw 'Insufficient starting RAM'}
  $env:STRATA_GPU_EXPERT_BUDGET_MIB=[string]$budget
  $arg=$base+@('--window','1','--no-draft','--lookup','0')
- if($Series -eq 'forcedtop'){
+ if($Series -in @('forcedtop','forcedzero')){
   $ref=(Get-Content .local-r38-cache-bounded/budget-1024-3.out | Where-Object {$_ -match '^\d+(,\d+){255}$'} | Select-Object -Last 1)
   if(!$ref){throw 'Missing actual 256-token native trajectory'}
   $sha=[Security.Cryptography.SHA256]::Create()
