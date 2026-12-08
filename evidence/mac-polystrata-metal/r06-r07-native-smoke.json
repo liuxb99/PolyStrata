@@ -1,0 +1,62 @@
+{
+  "ttft_s": 14.987599750049412,
+  "elapsed_s": 15.701103666098788,
+  "usage": {
+    "prompt_tokens": 34,
+    "completion_tokens": 32,
+    "total_tokens": 66,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "fragments": 32,
+  "loaded_context": 32768,
+  "unload_verified": true,
+  "guards": [],
+  "model_transfer": {
+    "shards": [
+      {
+        "name": "Qwen4-35B-A3B-abliterated-UD-IQ4_XS-00001-of-00002.gguf",
+        "bytes": 20516282464,
+        "sha256": "ba74a00bd2cecd3c64af682668fc7d28175765f769c020b8026a37d998c0b50e",
+        "local_move_verify_seconds": 6.961
+      },
+      {
+        "name": "Qwen4-35B-A3B-abliterated-UD-IQ4_XS-00002-of-00002.gguf",
+        "bytes": 11520258240,
+        "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+        "local_move_verify_seconds": 122.086
+      }
+    ],
+    "tokenizer_sha256": "fd02172f267466bd968d51c639f40523e8de3b835d1e16d0d7851efab7e60ca7"
+  },
+  "engine_sha256": "f84901e8fa5873df6a40c330719b48a2804fb92fcef77f7a8b596df37f1a6bda",
+  "cli": {
+    "prompt_tokens": 128,
+    "completion_tokens": 32,
+    "prefill_tps": 49.2,
+    "short_decode_tps": 35.63
+  },
+  "api_short_decode_tps": 44.9,
+  "native_q4_bytes_per_row": 576,
+  "samples": {
+    "cli": {
+      "count": 7,
+      "max_footprint_bytes": 2791432480,
+      "min_memory_free_pct": 94,
+      "swap_range_mib": 0.0
+    },
+    "http": {
+      "count": 25,
+      "max_footprint_bytes": 2926159408,
+      "min_memory_free_pct": 94,
+      "swap_range_mib": 0.0
+    }
+  },
+  "not_tested": [
+    "256+ Token representative benchmark",
+    "full multilingual generation parity",
+    "actual 32K prefix, batching, concurrency",
+    "draft execution off; CLI/HTTP debug counters nonzero despite --no-draft"
+  ]
+}

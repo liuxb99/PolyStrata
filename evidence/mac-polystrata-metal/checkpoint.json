@@ -3,16 +3,16 @@
   "base": "ac75057620bf7ca2411c36456ac1a130c31d76ad",
   "R01": "PARTIAL: hardware, Metal, toolchain, production health and targeted inventory verified",
   "R02": "PARTIAL: O87 metadata and reference SHA, no competing model hash reads",
-  "R03": "PARTIAL: direct O87 tokenizer archive received and verified on Mac; exact GGUF shards still transferring",
+  "R03": "PASS: both original O87 shards verified end to end on Mac",
   "R04": "PARTIAL: compiled shared core, native packed reader and sparse policy gap",
   "R05": "PASS: macOS arm64 native build and 50-case Metal kernel smoke",
   "next": [
-    "Validate both exact received GGUF shards, preserving source model files",
-    "Run bounded Qwen4 native Packed Q4 only after safe preflight",
-    "Then test loopback 8081 streaming if both production health and added memory remain within guards"
+    "Audit the draft-counter discrepancy without touching production",
+    "Run representative multilingual 256+ token runs after fresh headroom check",
+    "Measure actual long context and real concurrency separately"
   ],
-  "R06": "NOT_TESTED: no eligible local small model found; 8081 not launched",
-  "R07": "PARTIAL: dense single-session Packed Q4 host route built on ARM64; exact model load and language tests NOT_TESTED",
+  "R06": "PARTIAL: guarded loopback 8081 OpenAI streamed 32 real tokens and unload verified",
+  "R07": "PARTIAL: full-size Qwen4 GGUF single-session native Metal Packed Q4 CLI and HTTP smoke; numeric parity not tested",
   "R08": "PARTIAL: storage ABI and direct K/V in Metal component passed",
   "R09": "PARTIAL: direct packed prefill and QSA selected-row GPU components passed",
   "R10": "PARTIAL: direct packed decode/split/ring and sparse QSA GPU components passed; real Qwen4 not run",
