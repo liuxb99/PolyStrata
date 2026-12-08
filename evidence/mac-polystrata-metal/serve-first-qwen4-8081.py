@@ -55,7 +55,7 @@ def main():
     cli.add_argument("verified_model_dir",type=Path)
     cli.add_argument("passed_cli_dir",type=Path)
     cli.add_argument("output_dir",type=Path)
-    cli.add_argument("--case", choices=("smoke","zh256","zh256-direct","zh384-direct","code-direct","retrieval-direct"), default="smoke")
+    cli.add_argument("--case", choices=("smoke","zh256","zh256-direct","zh384-direct","code-direct","retrieval-direct","retrieval-early"), default="smoke")
     a=cli.parse_args()
     from importlib.util import find_spec
     if find_spec("jinja2") is None:
@@ -164,12 +164,13 @@ def main():
                 payload["max_tokens"]=256
                 payload["chat_template_kwargs"]={"enable_thinking":False}
                 payload["messages"][0]["content"]="Write only a Python function clamp(value, low, high). If low > high, raise ValueError. Otherwise return low if value < low, high if value > high, or value. No imports, no commentary, no examples. Use if statements instead of min/max."
-            if a.case=="retrieval-direct":
+            if a.case in ("retrieval-direct","retrieval-early"):
                 payload["max_tokens"]=64
                 payload["chat_template_kwargs"]={"enable_thinking":False}
                 records=[f"Record {i:04d}: deck batch {i*41%997:03d}, seal {i*739%100000:05d}." for i in range(420)]
-                records[311]="Record 0311: deck batch 564, seal ORCHID-58317."
-                payload["messages"][0]["content"]="Return only the exact seal for record 0311."+chr(10)+chr(10).join(records)
+                row, seal = (311, "ORCHID-58317") if a.case == "retrieval-direct" else (39, "LANTERN-20842")
+                records[row]=f"Record {row:04d}: deck batch 564, seal {seal}."
+                payload["messages"][0]["content"]=f"Return only the exact seal for record {row:04d}."+chr(10)+chr(10).join(records)
             fragments=[]; usage=None; done=False; first=None; finish=None
             visible=[]
             with urlopen(Request("http://127.0.0.1:8081/v1/chat/completions",data=json.dumps(payload).encode(),
@@ -195,10 +196,10 @@ def main():
                 raise RuntimeError("No actual streamed model result")
             report.update(ttft_s=first,elapsed_s=time.monotonic()-t,usage=usage,fragments=len(fragments),finish_reason=finish)
             (out/"actual-response.txt").write_text("".join(fragments))
-            if a.case.startswith("zh") or a.case in ("code-direct","retrieval-direct"):
+            if a.case.startswith("zh") or a.case in ("code-direct","retrieval-direct","retrieval-early"):
                 text="".join(visible)
                 (out/"visible-response.txt").write_text(text)
-                report.update(case=a.case,thinking_disabled_requested=(a.case.endswith("-direct")),visible_cjk_chars=len(re.findall(r"[\u4e00-\u9fff]", text)),
+                report.update(case=a.case,thinking_disabled_requested=(payload.get("chat_template_kwargs",{}).get("enable_thinking") is False),visible_cjk_chars=len(re.findall(r"[\u4e00-\u9fff]", text)),
                               usage_counts_verified=bool(usage and 0 < usage.get("completion_tokens",0) <= payload["max_tokens"]))
                 # No numerical or semantic grade from an automatic character count.
                 if not report["usage_counts_verified"]:
