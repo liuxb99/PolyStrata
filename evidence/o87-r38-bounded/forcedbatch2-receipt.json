@@ -1,0 +1,130 @@
+{
+    "top8":  {
+                 "top1_mismatch_positions":  [
+                                                 74,
+                                                 101,
+                                                 105,
+                                                 118,
+                                                 150,
+                                                 189,
+                                                 205,
+                                                 209,
+                                                 226,
+                                                 246,
+                                                 253,
+                                                 255
+                                             ],
+                 "changed_printed_top8_rows":  200,
+                 "first_changed_printed_top8":  [
+                                                    57
+                                                ],
+                 "max_shared_printed_probability_delta":  0.6287750000000001,
+                 "pos191":  [
+                                [
+                                    [
+                                        628,
+                                        0.327171
+                                    ],
+                                    [
+                                        17614,
+                                        0.280465
+                                    ],
+                                    [
+                                        13001,
+                                        0.232812
+                                    ],
+                                    [
+                                        11121,
+                                        0.0579261
+                                    ],
+                                    [
+                                        27700,
+                                        0.0304259
+                                    ],
+                                    [
+                                        23197,
+                                        0.0261469
+                                    ],
+                                    [
+                                        12339,
+                                        0.00851592
+                                    ],
+                                    [
+                                        1189,
+                                        0.0079176
+                                    ]
+                                ],
+                                [
+                                    [
+                                        628,
+                                        0.578136
+                                    ],
+                                    [
+                                        13001,
+                                        0.166747
+                                    ],
+                                    [
+                                        17614,
+                                        0.0606342
+                                    ],
+                                    [
+                                        11121,
+                                        0.0472738
+                                    ],
+                                    [
+                                        24115,
+                                        0.035753
+                                    ],
+                                    [
+                                        23197,
+                                        0.024213
+                                    ],
+                                    [
+                                        27700,
+                                        0.0232111
+                                    ],
+                                    [
+                                        1189,
+                                        0.0205635
+                                    ]
+                                ]
+                            ],
+                 "limitation":  "Forced replay reads host logits; original greedy device pick route is not proven identical."
+             },
+    "scope":  "Fixed-prefix native Q4 replay. Batch 2 exhibits variability while controlled batch 1 does not. The first divergent kernel is not established.",
+    "dump":  false,
+    "cases":  {
+                  "value":  [
+                                {
+                                    "case":  "budget-0-1",
+                                    "budget_mib":  0,
+                                    "cached_experts":  0,
+                                    "cache_slot_bytes":  0,
+                                    "board_before_mib":  3277,
+                                    "board_peak_mib":  5402,
+                                    "decode_tps":  15.07,
+                                    "prefill_tps":  12,
+                                    "draft_accept":  0,
+                                    "draft_attempt":  0,
+                                    "generated_hash":  "6cea72b679cbc75ae6ded35c23521132a60d98e7cd036ff2cb52994c302ee409",
+                                    "elapsed_s":  107.599
+                                },
+                                {
+                                    "case":  "budget-0-2",
+                                    "budget_mib":  0,
+                                    "cached_experts":  0,
+                                    "cache_slot_bytes":  0,
+                                    "board_before_mib":  3277,
+                                    "board_peak_mib":  5402,
+                                    "decode_tps":  14.5,
+                                    "prefill_tps":  12,
+                                    "draft_accept":  0,
+                                    "draft_attempt":  0,
+                                    "generated_hash":  "6cea72b679cbc75ae6ded35c23521132a60d98e7cd036ff2cb52994c302ee409",
+                                    "elapsed_s":  108.4
+                                }
+                            ],
+                  "Count":  2
+              },
+    "prefill_batch":  2
+}
