@@ -1,0 +1,30 @@
+[
+    {
+        "case":  "budget-512-1",
+        "budget_mib":  512,
+        "cached_experts":  314,
+        "cache_slot_bytes":  535764384,
+        "board_before_mib":  3277,
+        "board_peak_mib":  6224,
+        "decode_tps":  17.51,
+        "prefill_tps":  92.5,
+        "draft_accept":  0,
+        "draft_attempt":  0,
+        "generated_hash":  "7915b30a0c0daf5cb856541e015ffbe05d503dcf661db34d7dbe7ca1df919908",
+        "elapsed_s":  31.096
+    },
+    {
+        "case":  "budget-1024-2",
+        "budget_mib":  1024,
+        "cached_experts":  629,
+        "cache_slot_bytes":  1073235024,
+        "board_before_mib":  3277,
+        "board_peak_mib":  6736,
+        "decode_tps":  17.65,
+        "prefill_tps":  95.2,
+        "draft_accept":  0,
+        "draft_attempt":  0,
+        "generated_hash":  "a06df1b874d713aaed2a37b2457ccaa7ac55a0c68df6413ab1a2cb5fa1a248ec",
+        "elapsed_s":  31.81
+    }
+]

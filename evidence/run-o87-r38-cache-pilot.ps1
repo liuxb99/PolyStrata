@@ -1,5 +1,5 @@
 param(
- [ValidateSet("pilot","large")][string]$Series="pilot"
+ [ValidateSet("pilot","large","bounded")][string]$Series="pilot"
 )
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot)
@@ -34,7 +34,7 @@ function Quiet {
  if(!$h.loaded -or $h.max_context -ne 4352){throw 'Original production service not verified'}
 }
 $rows=@()
-$budgets=if($Series -eq 'pilot'){@(0,512,512,0)}else{@(512,1024,1280,1280,1024,512)}
+$budgets=if($Series -eq 'pilot'){@(0,512,512,0)}elseif($Series -eq 'large'){@(512,1024,1280,1280,1024,512)}else{@(512,768,1024,1024,768,512)}
 foreach($budget in $budgets){
  $run="budget-$budget-$($rows.Count+1)"
  Quiet
@@ -52,6 +52,7 @@ foreach($budget in $budgets){
  try {
   while(!$p.HasExited){
    $v=(& nvidia-smi --query-gpu=memory.free,temperature.gpu,memory.used --format=csv,noheader,nounits -i 0).Split(',') | ForEach-Object {[int]$_.Trim()}
+   [string]::Join(',', @([DateTime]::UtcNow.ToString('o'),$run,$v[0],$v[1],$v[2])) | Add-Content (Join-Path $dir 'board-samples.csv') -Encoding ASCII
    if($v.Count -ne 3 -or $v[0] -lt 1000 -or $v[1] -ge 88){throw 'Device headroom guard'}
    $peak=[Math]::Max($peak,$v[2])
    if((++$samples % 3) -eq 0 -and (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory -lt 4194304){throw 'Host memory guard'}
