@@ -21,3 +21,16 @@ exact shards (32,036,540,704 B on disk), true Qwen4 prompt IDs and adequate
 headroom. It starts at context 1,024, with the 30 GB physical footprint guard,
 and watches baseline 8080 health, system pressure and swap trend. It sends
 no generation requests to production.
+
+## Direct tokenizer receipt
+
+After O87 completed the Nsight capture, the direct sender delivered its source
+manifest and Qwen4 tokenizer archive. Mac-side verification recomputed the archive
+SHA-256 against the transferred sender hash and used this branch's tokenizer to
+encode/decode English, Traditional Chinese, and C++ exactly (11, 12, 16 tokens).
+Reproduce with the local Python 3.12 environment:
+
+    python evidence/mac-polystrata-metal/verify-transferred-tokenizer.py archive.zip sender-sha256.txt
+
+This tests the received tokenizer only, not Qwen4 inference. Neither GGUF
+shard is counted as received until the separate receiver verifies it.

@@ -3,13 +3,13 @@
   "base": "ac75057620bf7ca2411c36456ac1a130c31d76ad",
   "R01": "PARTIAL: hardware, Metal, toolchain, production health and targeted inventory verified",
   "R02": "PARTIAL: O87 metadata and reference SHA, no competing model hash reads",
-  "R03": "PARTIAL: verified encrypted direct O87-to-Mac canary; full shard transfer waits for O87 timing",
+  "R03": "PARTIAL: direct O87 tokenizer archive received and verified on Mac; exact GGUF shards still transferring",
   "R04": "PARTIAL: compiled shared core, native packed reader and sparse policy gap",
   "R05": "PASS: macOS arm64 native build and 50-case Metal kernel smoke",
   "next": [
-    "Resolve safe Mac-to-O87 authenticated model transfer without competing O87 work",
-    "Wire explicit Qwen4 dense Packed Q4 and prevent implicit Q8 shadow use",
-    "Model-free 8081 guard then real model test only with measured headroom"
+    "Validate both exact received GGUF shards, preserving source model files",
+    "Run bounded Qwen4 native Packed Q4 only after safe preflight",
+    "Then test loopback 8081 streaming if both production health and added memory remain within guards"
   ],
   "R06": "NOT_TESTED: no eligible local small model found; 8081 not launched",
   "R07": "PARTIAL: dense single-session Packed Q4 host route built on ARM64; exact model load and language tests NOT_TESTED",
