@@ -55,11 +55,20 @@ def main():
     out=a.new_output_dir.resolve()
     ids=out/"prompt.ids"
     ids.write_text(raw,encoding="ascii")
-    first=state()
-    time.sleep(3)
-    second=state()
-    if min(first[1],second[1])<80 or second[0]>first[0]+16:
-        raise RuntimeError("Insufficient stable preflight pressure/swap")
+    preflight = []
+    for i in range(4):
+        preflight.append(state())
+        (out / "preflight.json").write_text(json.dumps(preflight, indent=2) + "\n")
+        if preflight[-1][1] < 80:
+            raise RuntimeError("Preflight free memory pressure below 80%")
+        if i:
+            first, second = preflight[-2:]
+            if second[0] <= first[0] + 16:
+                break
+        if i < 3:
+            time.sleep(3)
+    else:
+        raise RuntimeError("Preflight swap grew by more than 16 MiB in three consecutive intervals")
     if sp.run(["lsof","-nP","-iTCP:8081","-sTCP:LISTEN","-t"],stdout=sp.DEVNULL).returncode==0:
         raise RuntimeError("8081 already owned by another service")
     arg=[str(exe),"--model",str(models[0]),"--kv","q4_0","--no-draft","--lookup","0","--no-gpu-experts",
