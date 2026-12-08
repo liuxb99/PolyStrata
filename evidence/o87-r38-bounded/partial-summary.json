@@ -1,0 +1,72 @@
+[
+    {
+        "case":  "budget-512-1",
+        "budget_mib":  512,
+        "cached_experts":  314,
+        "cache_slot_bytes":  535764384,
+        "board_before_mib":  3277,
+        "board_peak_mib":  6224,
+        "decode_tps":  17.3,
+        "prefill_tps":  91.5,
+        "draft_accept":  0,
+        "draft_attempt":  0,
+        "generated_hash":  "2c177b3bc08239642b04fb64efd6518f1399d3e0299337df690ee4b28b0e940b",
+        "elapsed_s":  28.975
+    },
+    {
+        "case":  "budget-768-2",
+        "budget_mib":  768,
+        "cached_experts":  471,
+        "cache_slot_bytes":  803646576,
+        "board_before_mib":  3277,
+        "board_peak_mib":  6480,
+        "decode_tps":  16.43,
+        "prefill_tps":  96.8,
+        "draft_accept":  0,
+        "draft_attempt":  0,
+        "generated_hash":  "76479e21da8f01aaf14014c57fac3dd0f07526e5ecd61e4aa7974e8135687f26",
+        "elapsed_s":  31.914
+    },
+    {
+        "case":  "budget-1024-3",
+        "budget_mib":  1024,
+        "cached_experts":  629,
+        "cache_slot_bytes":  1073235024,
+        "board_before_mib":  3277,
+        "board_peak_mib":  6736,
+        "decode_tps":  17.9,
+        "prefill_tps":  97.6,
+        "draft_accept":  0,
+        "draft_attempt":  0,
+        "generated_hash":  "6cea72b679cbc75ae6ded35c23521132a60d98e7cd036ff2cb52994c302ee409",
+        "elapsed_s":  30.973
+    },
+    {
+        "case":  "budget-1024-4",
+        "budget_mib":  1024,
+        "cached_experts":  629,
+        "cache_slot_bytes":  1073235024,
+        "board_before_mib":  3277,
+        "board_peak_mib":  6736,
+        "decode_tps":  17.33,
+        "prefill_tps":  96.3,
+        "draft_accept":  0,
+        "draft_attempt":  0,
+        "generated_hash":  "f830c99b8f4e0c184a373790611b425efaefc7da7e3e092f959be6fb2ee1c23a",
+        "elapsed_s":  33.137
+    },
+    {
+        "case":  "budget-768-5",
+        "budget_mib":  768,
+        "cached_experts":  471,
+        "cache_slot_bytes":  803646576,
+        "board_before_mib":  3277,
+        "board_peak_mib":  6480,
+        "decode_tps":  15.62,
+        "prefill_tps":  95.8,
+        "draft_accept":  0,
+        "draft_attempt":  0,
+        "generated_hash":  "cf034139e67a9b6c699cfa707dcc933811e44d04cf8587b3a955b0f323c4e2be",
+        "elapsed_s":  33.118
+    }
+]
