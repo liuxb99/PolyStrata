@@ -1,5 +1,5 @@
 param(
- [ValidateSet("pilot","large","bounded")][string]$Series="pilot"
+ [ValidateSet("pilot","large","bounded","forcedtop")][string]$Series="pilot"
 )
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot)
@@ -34,13 +34,23 @@ function Quiet {
  if(!$h.loaded -or $h.max_context -ne 4352){throw 'Original production service not verified'}
 }
 $rows=@()
-$budgets=if($Series -eq 'pilot'){@(0,512,512,0)}elseif($Series -eq 'large'){@(512,1024,1280,1280,1024,512)}else{@(512,768,1024,1024,768,512)}
+$budgets=if($Series -eq 'pilot'){@(0,512,512,0)}elseif($Series -eq 'large'){@(512,1024,1280,1280,1024,512)}elseif($Series -eq "forcedtop"){@(1024,1024)}else{@(512,768,1024,1024,768,512)}
 foreach($budget in $budgets){
  $run="budget-$budget-$($rows.Count+1)"
  Quiet
  if((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory -lt 8000000){throw 'Insufficient starting RAM'}
  $env:STRATA_GPU_EXPERT_BUDGET_MIB=[string]$budget
  $arg=$base+@('--window','1','--no-draft','--lookup','0')
+ if($Series -eq 'forcedtop'){
+  $ref=(Get-Content .local-r38-cache-bounded/budget-1024-3.out | Where-Object {$_ -match '^\d+(,\d+){255}$'} | Select-Object -Last 1)
+  if(!$ref){throw 'Missing actual 256-token native trajectory'}
+  $sha=[Security.Cryptography.SHA256]::Create()
+  $hf=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($ref))).Replace('-','').ToLower()
+  if($hf -ne '6cea72b679cbc75ae6ded35c23521132a60d98e7cd036ff2cb52994c302ee409'){throw 'Unexpected trajectory'}
+  $refFile=Join-Path $dir 'forced.ids'
+  [IO.File]::WriteAllText($refFile,$ref,[Text.Encoding]::ASCII)
+  $arg+=@('--follow',('@'+$refFile),'--top-probs','8')
+ }
  $before=[int]((& nvidia-smi -i 0 --query-gpu=memory.used --format=csv,noheader,nounits).Trim())
  if($before -lt 0 -or $before -gt 3650){throw 'Unexpected existing board load'}
  $peak=$before
