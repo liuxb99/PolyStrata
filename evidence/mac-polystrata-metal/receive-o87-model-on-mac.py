@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Receive only the two named phase-1 shards via direct Taildrop Downloads."""
 import hashlib
+import fcntl
 import json
 import os
 import re
 import shutil
 import stat
+import subprocess
 import time
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -19,6 +21,7 @@ MANIFEST="dot-polystrata-model-sha256-v1.json"
 INCOMING="dot-polystrata-incoming-v1-"
 ZIP="dot-polystrata-qwen4-tokenizer-v1.zip"
 ZIP_HASH="dot-polystrata-qwen4-tokenizer-sha-v1.txt"
+RECEIVER_LOCK=Path(__file__).resolve().parents[2]/".local-r01"/"o87-receive.lock"
 BASELINE="8e7f2d953d931f53c37f9663cc834fe3d58daf3909c44e9201725e81a3a7376c"
 
 def health():
@@ -46,7 +49,25 @@ def digest(p):
     with p.open("rb") as f:
         return hashlib.file_digest(f,"sha256").hexdigest()
 
+def publish_verified(part, dest):
+    """Same-volume no-clobber publish; hard links and RENAME_EXCL fail on ExFAT."""
+    part_stat=part.lstat()
+    if size(dest)!=-1:
+        raise FileExistsError(dest)
+    if part.parent != dest.parent or not stat.S_ISREG(part_stat.st_mode):
+        raise ValueError("Unexpected publish paths")
+    subprocess.run(["/bin/mv","-n",str(part),str(dest)],check=True)
+    # macOS mv -n returns zero even if it skipped an existing destination.
+    if size(part)!=-1 or size(dest)!=part_stat.st_size:
+        raise RuntimeError("No-clobber publish did not move the verified file")
+
 def main():
+    RECEIVER_LOCK.parent.mkdir(exist_ok=True)
+    with RECEIVER_LOCK.open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        receive()
+
+def receive():
     until=time.monotonic()+115*60
     mf=waitfor(MANIFEST,lambda n:20<n<4096,until)
     raw=json.loads(mf.read_text(encoding="ascii"))
@@ -66,25 +87,29 @@ def main():
             verified.append({"name":name,"bytes":n,"sha256":raw[name],"from":"existing verified"})
             continue
         source=waitfor(INCOMING+name,lambda sz:sz==n,until)
-        if shutil.disk_usage(MODEL_ROOT).free<n+30_000_000_000:
-            raise RuntimeError("Not enough guarded SSD capacity; leave incoming file intact")
-        health()
         started=time.monotonic()
         part=dest.with_suffix(dest.suffix+".partial")
-        h=hashlib.sha256()
-        with source.open("rb") as src, part.open("xb") as dst:
-            remaining=n
-            while remaining:
-                block=src.read(min(8<<20,remaining))
-                if not block: raise EOFError("Short inbound shard")
-                dst.write(block);h.update(block);remaining-=len(block)
-                if remaining%(512<<20)<len(block): health()
-            dst.flush();os.fsync(dst.fileno())
-        if size(part)!=n or h.hexdigest()!=raw[name] or digest(part)!=raw[name]:
-            raise ValueError("Shard verification failed; preserve both inputs")
-        # Link never replaces an existing target. Both part and target are on the same volume.
-        os.link(part,dest)
-        part.unlink()
+        health()
+        if size(part)!=-1:
+            # Resume the file already copied and fsynced by the prior invocation.
+            if size(part)!=n or digest(part)!=raw[name]:
+                raise ValueError("Existing partial differs; never overwrite")
+        else:
+            if shutil.disk_usage(MODEL_ROOT).free<n+30_000_000_000:
+                raise RuntimeError("Not enough guarded SSD capacity; leave incoming file intact")
+            h=hashlib.sha256()
+            with source.open("rb") as src, part.open("xb") as dst:
+                remaining=n
+                while remaining:
+                    block=src.read(min(8<<20,remaining))
+                    if not block: raise EOFError("Short inbound shard")
+                    dst.write(block);h.update(block);remaining-=len(block)
+                    if remaining%(512<<20)<len(block): health()
+                dst.flush();os.fsync(dst.fileno())
+            if size(part)!=n or h.hexdigest()!=raw[name] or digest(part)!=raw[name]:
+                raise ValueError("Shard verification failed; preserve both inputs")
+        health()
+        publish_verified(part,dest)
         source.unlink()  # Only the newly received unique transit copy, after full verification.
         verified.append({"name":name,"bytes":n,"sha256":raw[name],
                          "local_move_verify_seconds":round(time.monotonic()-started,3)})
