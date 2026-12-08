@@ -57,6 +57,9 @@ def main():
     cli.add_argument("output_dir",type=Path)
     cli.add_argument("--case", choices=("smoke","zh256","zh256-direct"), default="smoke")
     a=cli.parse_args()
+    from importlib.util import find_spec
+    if find_spec("jinja2") is None:
+        cli.error("Use the verified interpreter with Jinja2; no dependencies are installed by this check.")
     base=guard.BASE
     if sp.check_output(["git","-C",str(base),"branch","--show-current"],text=True).strip()!="rd/mac-polystrata-metal":
         raise RuntimeError("Wrong worktree")
