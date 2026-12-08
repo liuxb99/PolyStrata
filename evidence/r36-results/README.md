@@ -20,3 +20,22 @@ powershell -NoProfile -File evidence/run-o87-r36.ps1 -KeepProduction -Repeats 1 
 ```
 
 Use a new output path. The audited JSON contains hashes of exact generated IDs, stdout, stderr and the executables, the source prompt digest, and all 6 timings. The earlier coexisting and isolated memory-guard runs aborted before 256 and are excluded.
+
+## Continuous English pilot and historical matrix
+
+One direct English pilot per arm used 1,024 real README-derived token IDs,
+359 distinct. Decode was 13.79 tok/s (R34) and 12.75 tok/s (R35). MTP
+accepted 40/50 and 39/54 drafts respectively. Both ran 256 actual tokens
+but diverged at zero-based generated index 71. This is a one-pair result,
+not evidence for a release regression. Treat real-prompt parity as
+unresolved until repeated and checked against the same-binary no-MTP path.
+
+The R28 Linux-independent Windows build uses a separate detached
+worktree at 61b529a plus a fresh output tree. A first configuration failed
+after CMake picked MinGW ld for an NVCC/MSVC try-link. The corrected
+recipe starts with a clean build-local PATH and pins MSVC explicitly.
+The same-prompt R28/R35 matrix uses English and Chinese repository
+documentation plus existing C++ source, all processed by the installed
+Qwen4 tokenizer. Each fixture is 1,024 IDs, zero synthetic repeats and
+its exact SHA is checked before the three runs per arm. The historical
+binary is a fresh compile, not the old archived executable.

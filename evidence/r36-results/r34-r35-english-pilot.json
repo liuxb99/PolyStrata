@@ -1,0 +1,72 @@
+{
+  "cpu_expert_budget_mib": 4096,
+  "identical_generated_ids": false,
+  "median": {
+    "r34": {
+      "cpu_experts_ms_token": 18.2,
+      "decode_tps": 13.79,
+      "prefill_tps": 53.4,
+      "router_wait_ms_token": 5.2,
+      "wall_s": 51.234
+    },
+    "r35": {
+      "cpu_experts_ms_token": 20.3,
+      "decode_tps": 12.75,
+      "prefill_tps": 47.1,
+      "router_wait_ms_token": 5.4,
+      "wall_s": 54.607
+    }
+  },
+  "mtp_window": 4,
+  "prompt_sha256": "3ae2c3391839e9792a30bb88c5f7b1c4e2132c67ee20730aaebd1987cdb01bec",
+  "prompt_unique_token_ids": 359,
+  "repeats_per_arm": 1,
+  "runs": [
+    {
+      "BoardSamplePeakMiB": 5782,
+      "abi": "Native Packed Q4_0",
+      "arm": "r34",
+      "binary_sha256": "1d9ffde4c113e2ec30b541d41c30010774c3f49d3ddd47b3327404aec84a40a7",
+      "context": 4352,
+      "cpu_experts_ms_token": 18.2,
+      "decode_tps": 13.79,
+      "draft_accept": 40,
+      "draft_attempt": 50,
+      "experts_from_vram_pct": 0.0,
+      "finish": "length",
+      "generated": 256,
+      "generated_ids_sha256": "944ecbbf17827bbe738d42878fca2a88914d7064cac47dc24a39a391023db1b2",
+      "prefill_tps": 53.4,
+      "prompt": 1024,
+      "repeat": 1,
+      "resident": 256,
+      "router_wait_ms_token": 5.2,
+      "runtime_log_sha256": "bd322aded0d6bd0d44df140568612128b056a6d1e8860d5d0b1dd799c3cf7417",
+      "stdout_sha256": "df32d7357112c25133956d2ba13b61bc35ac762a464579c619af573eec7996f2",
+      "wall_s": 51.234
+    },
+    {
+      "BoardSamplePeakMiB": 5782,
+      "abi": "Native Packed Q4_0",
+      "arm": "r35",
+      "binary_sha256": "879b9ff7ffc580c88966c46ec60ecad4d9866111e40e081f41cada082269f38f",
+      "context": 4352,
+      "cpu_experts_ms_token": 20.3,
+      "decode_tps": 12.75,
+      "draft_accept": 39,
+      "draft_attempt": 54,
+      "experts_from_vram_pct": 0.0,
+      "finish": "length",
+      "generated": 256,
+      "generated_ids_sha256": "ed622110f93472e1b7f885e36da4f1ca5c0741fa47b4e05f15227633030e8631",
+      "prefill_tps": 47.1,
+      "prompt": 1024,
+      "repeat": 1,
+      "resident": 256,
+      "router_wait_ms_token": 5.4,
+      "runtime_log_sha256": "220a3304f5e641e54e0b61f0785b76c3c9ec9bcaba4344200ad41f37e2122764",
+      "stdout_sha256": "48cd1a953fefca0ade91eab4f71b0f508c4923bfe2c3e714a2e0b31376c1f13a",
+      "wall_s": 54.607
+    }
+  ]
+}

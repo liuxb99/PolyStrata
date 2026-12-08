@@ -10,14 +10,15 @@ if(!(Test-Path $work)){
  if($LASTEXITCODE){throw 'Could not create detached historical worktree'}
 }
 if((git -C $work rev-parse HEAD) -ne $baseline -or (git -C $work branch --show-current) -or (git -C $work status --porcelain --untracked-files=no)){throw 'Historic worktree mismatch or dirty; not touching it'}
-$build=Join-Path $work 'build-dot-r36-r28'
+$build=Join-Path $work 'build-dot-r36-r28-msvc'
 New-Item -ItemType Directory -Force $build | Out-Null
 $batch=Join-Path $build 'configure-and-build.cmd'
 $recipe=@"
 @echo off
+set "PATH=%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\Wbem;C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.3\bin"
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" >nul
 if errorlevel 1 exit /b 1
-"C:\Program Files\CMake\bin\cmake.exe" -S "$work\engine" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MAKE_PROGRAM=C:/msys64/ucrt64/bin/ninja.exe "-DCMAKE_CUDA_COMPILER=C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v13.3/bin/nvcc.exe" -DCMAKE_CUDA_ARCHITECTURES=89 -DSTRATA_ENABLE_CUDA=ON -DSTRATA_ENABLE_HIP=OFF -DSTRATA_ENABLE_SYCL=OFF -DSTRATA_BUILD_POLY=ON -DSTRATA_BUILD_SPLIT=OFF -DSTRATA_BUILD_HY4=OFF -DSTRATA_BUILD_TESTS=ON -DSTRATA_OWN_CPU_QUANT=ON -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_POLY_MMQ=OFF -DSTRATA_GEOMETRY=flash_next
+"C:\Program Files\CMake\bin\cmake.exe" -S "$work\engine" -B "$build" -G Ninja -DCMAKE_C_COMPILER=cl.exe -DCMAKE_CXX_COMPILER=cl.exe -DCMAKE_BUILD_TYPE=Release -DCMAKE_MAKE_PROGRAM=C:/msys64/ucrt64/bin/ninja.exe "-DCMAKE_CUDA_COMPILER=C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v13.3/bin/nvcc.exe" -DCMAKE_CUDA_ARCHITECTURES=89 -DSTRATA_ENABLE_CUDA=ON -DSTRATA_ENABLE_HIP=OFF -DSTRATA_ENABLE_SYCL=OFF -DSTRATA_BUILD_POLY=ON -DSTRATA_BUILD_SPLIT=OFF -DSTRATA_BUILD_HY4=OFF -DSTRATA_BUILD_TESTS=ON -DSTRATA_OWN_CPU_QUANT=ON -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_POLY_MMQ=OFF -DSTRATA_GEOMETRY=flash_next
 if errorlevel 1 exit /b 1
 "C:\Program Files\CMake\bin\cmake.exe" --build "$build" --target strata-poly --parallel 2
 exit /b %errorlevel%

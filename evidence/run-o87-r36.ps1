@@ -1,4 +1,4 @@
-param([ValidateSet(1,3)][int]$Repeats=3,[switch]$KeepProduction,[string]$PromptIdsFile,[switch]$PauseProduction)
+param([ValidateSet(1,3)][int]$Repeats=3,[switch]$KeepProduction,[string]$PromptIdsFile,[switch]$PauseProduction,[ValidatePattern('^[0-9a-f]{64}$')][string]$HistoricalR28Sha256)
 $ErrorActionPreference='Stop'
 if($KeepProduction -and $PauseProduction){throw 'Conflicting service options'}
 $KeepProduction = !$PauseProduction
@@ -17,8 +17,19 @@ $model='D:\GGUF\Qwen4-35B-A3B-UD-IQ4_XS\Qwen4-35B-A3B-abliterated-UD-IQ4_XS-0000
 if(!(Test-Path $model)){throw 'Existing model not found'}
 $expected=@{r35='879b9ff7ffc580c88966c46ec60ecad4d9866111e40e081f41cada082269f38f';r34='1d9ffde4c113e2ec30b541d41c30010774c3f49d3ddd47b3327404aec84a40a7'}
 $bins=@{}
-foreach($arm in 'r35','r34'){
- $existing=Join-Path $build $(if($arm -eq 'r35'){'strata-poly-r35.exe'}else{'strata-poly.exe'})
+$control='r34'
+if($HistoricalR28Sha256){
+ $oldRoot=Join-Path (Split-Path $root) '.dot-r36-r28'
+ if((git -C $oldRoot rev-parse HEAD) -ne '61b529a114b88c62bf7bba45f9ac6b0b51555a04' -or (git -C $oldRoot branch --show-current) -or (git -C $oldRoot status --porcelain --untracked-files=no)){throw 'Invalid detached historical source checkout'}
+ $expected.r28=$HistoricalR28Sha256.ToLower()
+ $control='r28'
+}
+foreach($arm in 'r35',$control){
+ $existing=switch($arm){
+  'r35' {Join-Path $build 'strata-poly-r35.exe'}
+  'r34' {Join-Path $build 'strata-poly.exe'}
+  'r28' {Join-Path $oldRoot 'build-dot-r36-r28-msvc/strata-poly.exe'}
+ }
  if((Get-FileHash $existing).Hash.ToLower() -ne $expected[$arm]){throw ('Wrong historical binary hash: '+$arm)}
  $copy=Join-Path $build ('strata-poly-r36-measure-'+$arm+'.exe')
  if(!(Test-Path $copy)){Copy-Item -LiteralPath $existing -Destination $copy -ErrorAction Stop}
@@ -92,7 +103,7 @@ try{
  if([int]$v -gt 1800 -or (HasLocalListener)){throw 'Board or local port did not release safely'}
  }
  for($i=1;$i -le $Repeats;$i++){
-  $order=if($i%2){@('r35','r34')}else{@('r34','r35')}
+  $order=if($i%2){@('r35',$control)}else{@($control,'r35')}
   foreach($arm in $order){
    $prefix=Join-Path $out "$arm-$i"
    Test-QuietProduction
