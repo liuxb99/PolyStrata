@@ -1,0 +1,123 @@
+{
+    "threads":  1,
+    "gpu_expert_cache_mib":  0,
+    "cases":  {
+                  "value":  [
+                                {
+                                    "case":  "budget-0-1",
+                                    "budget_mib":  0,
+                                    "cached_experts":  0,
+                                    "cache_slot_bytes":  0,
+                                    "board_before_mib":  3277,
+                                    "board_peak_mib":  5712,
+                                    "decode_tps":  7.64,
+                                    "prefill_tps":  58.2,
+                                    "draft_accept":  0,
+                                    "draft_attempt":  0,
+                                    "generated_hash":  "6cea72b679cbc75ae6ded35c23521132a60d98e7cd036ff2cb52994c302ee409",
+                                    "elapsed_s":  55.854
+                                },
+                                {
+                                    "case":  "budget-0-2",
+                                    "budget_mib":  0,
+                                    "cached_experts":  0,
+                                    "cache_slot_bytes":  0,
+                                    "board_before_mib":  3277,
+                                    "board_peak_mib":  5712,
+                                    "decode_tps":  8.24,
+                                    "prefill_tps":  60.6,
+                                    "draft_accept":  0,
+                                    "draft_attempt":  0,
+                                    "generated_hash":  "6cea72b679cbc75ae6ded35c23521132a60d98e7cd036ff2cb52994c302ee409",
+                                    "elapsed_s":  52.016
+                                }
+                            ],
+                  "Count":  2
+              },
+    "comparison":  {
+                       "top1_mismatch_positions":  [
+                                                       88,
+                                                       89,
+                                                       135,
+                                                       209,
+                                                       225
+                                                   ],
+                       "changed_printed_top8_rows":  178,
+                       "first_changed_printed_top8":  [
+                                                          79
+                                                      ],
+                       "max_shared_printed_probability_delta":  0.31484100000000004,
+                       "pos191":  [
+                                      [
+                                          [
+                                              628,
+                                              0.446148
+                                          ],
+                                          [
+                                              13001,
+                                              0.224291
+                                          ],
+                                          [
+                                              11121,
+                                              0.136008
+                                          ],
+                                          [
+                                              17614,
+                                              0.0816573
+                                          ],
+                                          [
+                                              24115,
+                                              0.0421513
+                                          ],
+                                          [
+                                              27700,
+                                              0.0274972
+                                          ],
+                                          [
+                                              23197,
+                                              0.0121546
+                                          ],
+                                          [
+                                              12339,
+                                              0.00725569
+                                          ]
+                                      ],
+                                      [
+                                          [
+                                              628,
+                                              0.473455
+                                          ],
+                                          [
+                                              11121,
+                                              0.185776
+                                          ],
+                                          [
+                                              13001,
+                                              0.156351
+                                          ],
+                                          [
+                                              17614,
+                                              0.0458697
+                                          ],
+                                          [
+                                              27700,
+                                              0.0409566
+                                          ],
+                                          [
+                                              24115,
+                                              0.0399789
+                                          ],
+                                          [
+                                              12339,
+                                              0.0170875
+                                          ],
+                                          [
+                                              23197,
+                                              0.0113877
+                                          ]
+                                      ]
+                                  ],
+                       "limitation":  "Forced replay reads host logits; original greedy device pick route is not proven identical."
+                   },
+    "conclusion":  "Single-thread replay does not eliminate variability. This does not localize its source, establish GPU-route parity, or justify deployment."
+}
