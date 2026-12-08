@@ -1,0 +1,24 @@
+[
+    {
+        "case":  "natural-off-1",
+        "fixed":  false,
+        "fixed_ids_match":  null,
+        "decode_tps":  15.16,
+        "prefill_tps":  47.7,
+        "draft_accept":  0,
+        "draft_attempt":  0,
+        "generated_hash":  "610201da458ed885a0f0c075256b8ffa1d64c084789b5efbc30f4a7bc77cd9f6",
+        "elapsed_s":  41.967
+    },
+    {
+        "case":  "natural-on-1",
+        "fixed":  false,
+        "fixed_ids_match":  null,
+        "decode_tps":  11.73,
+        "prefill_tps":  55.3,
+        "draft_accept":  80,
+        "draft_attempt":  98,
+        "generated_hash":  "8d5641ed7d29fe4d1fbc6007fb5c56ee0e01445b086b154dcbbc1ba320d569ba",
+        "elapsed_s":  45.274
+    }
+]
