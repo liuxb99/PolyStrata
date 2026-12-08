@@ -37,6 +37,7 @@ def main():
     a.add_argument("prompt_ids",type=Path)
     a.add_argument("new_output_dir",type=Path)
     a.add_argument("--generated-tokens",type=int,choices=(32,256),default=32)
+    a.add_argument("--expected-prompt-tokens",type=int,choices=(128,1024),default=None)
     a=a.parse_args()
     if sp.check_output(["git","-C",str(BASE),"branch","--show-current"],text=True).strip()!="rd/mac-polystrata-metal":
         raise RuntimeError("Wrong workspace")
@@ -47,8 +48,12 @@ def main():
         if model.stat().st_size!=expected_size or digest(model)!=hashes[name]:
             raise ValueError("Shard bytes do not match verified source")
     raw=a.prompt_ids.read_text(encoding="ascii").strip()
-    if not re.fullmatch(r"\d+(,\d+){31,383}",raw) or any(int(i)>=248320 for i in raw.split(",")):
-        raise ValueError("Require genuine 32–384 token Qwen4 fixture")
+    if not re.fullmatch(r"\d+(,\d+){31,1023}",raw) or any(int(i)>=248320 for i in raw.split(",")):
+        raise ValueError("Require genuine 32–1024 token Qwen4 fixture")
+    prompt_tokens=len(raw.split(","))
+    if a.expected_prompt_tokens is not None and prompt_tokens != a.expected_prompt_tokens:
+        raise ValueError("Expected prompt token count does not match actual fixture")
+    context=2048 if prompt_tokens>384 else 1024
     exe=(BASE/"build-macos-metal/strata-poly").resolve(strict=True)
     footprint=(BASE/".local-r01/footprint-probe").resolve(strict=True)
     a.new_output_dir.mkdir(parents=False,exist_ok=False)
@@ -72,7 +77,7 @@ def main():
     if sp.run(["lsof","-nP","-iTCP:8081","-sTCP:LISTEN","-t"],stdout=sp.DEVNULL).returncode==0:
         raise RuntimeError("8081 already owned by another service")
     arg=[str(exe),"--model",str(models[0]),"--kv","q4_0","--no-draft","--lookup","0","--no-gpu-experts",
-         "--max-context","1024","--max-new",str(a.generated_tokens),"--eos-ids","2147483647","--prompt-batch","32","--temperature","0",
+         "--max-context",str(context),"--max-new",str(a.generated_tokens),"--eos-ids","2147483647","--prompt-batch","32","--temperature","0",
          "--threads","8","--seed","20261208","--tokens","@"+str(ids)]
     (out/"command.json").write_text(json.dumps(arg)+"\n")
     def on_signal(sig,frame):
@@ -110,6 +115,8 @@ def main():
     if len(ids_rows)!=1 or len(ids_rows[0].split(","))!=a.generated_tokens:
         raise RuntimeError("Unexpected number of actual model output IDs")
     log=(out/"stderr.txt").read_text()
+    if not re.search(rf"\bprompt {prompt_tokens} tokens\b",log):
+        raise RuntimeError("Engine did not report expected prompt token count")
     if "Qwen4 q4_0 KV cache" not in log or not re.search(r"\b0 of 0 guessed tokens right\b",log):
         raise RuntimeError("Expected packed Q4 and zero draft/lookup proposals")
     print("Actual bounded model smoke emitted IDs; review output and receipts before promotion")
