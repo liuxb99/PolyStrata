@@ -1,0 +1,8 @@
+{
+  "status": "PARTIAL",
+  "round": "R36",
+  "validated": ["R34 versus R35: 3 repeats each, 256 exact native Q4 tokens per run"],
+  "next": ["Collect continuous prose trial", "Build and benchmark detached historical R28", "R37 Nsight CUDA profiling"],
+  "production": "Original R35; no new deployment",
+  "report": "evidence/r36-results/README.md"
+}
