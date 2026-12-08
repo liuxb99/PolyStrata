@@ -55,7 +55,7 @@ def main():
     cli.add_argument("verified_model_dir",type=Path)
     cli.add_argument("passed_cli_dir",type=Path)
     cli.add_argument("output_dir",type=Path)
-    cli.add_argument("--case", choices=("smoke","zh256","zh256-direct","zh384-direct"), default="smoke")
+    cli.add_argument("--case", choices=("smoke","zh256","zh256-direct","zh384-direct","code-direct"), default="smoke")
     a=cli.parse_args()
     from importlib.util import find_spec
     if find_spec("jinja2") is None:
@@ -160,6 +160,10 @@ def main():
             if a.case=="zh384-direct":
                 payload["max_tokens"]=384
                 payload["messages"][0]["content"]="用繁體中文列三點，每點一句：橋梁伸縮縫如何處理溫度變化、讓車輛平順通行、以及如何維護？只回答三點，不加前言。"
+            if a.case=="code-direct":
+                payload["max_tokens"]=256
+                payload["chat_template_kwargs"]={"enable_thinking":False}
+                payload["messages"][0]["content"]="Write only a Python function clamp(value, low, high). If low > high, raise ValueError. Otherwise return low if value < low, high if value > high, or value. No imports, no commentary, no examples. Use if statements instead of min/max."
             fragments=[]; usage=None; done=False; first=None; finish=None
             visible=[]
             with urlopen(Request("http://127.0.0.1:8081/v1/chat/completions",data=json.dumps(payload).encode(),
@@ -185,7 +189,7 @@ def main():
                 raise RuntimeError("No actual streamed model result")
             report.update(ttft_s=first,elapsed_s=time.monotonic()-t,usage=usage,fragments=len(fragments),finish_reason=finish)
             (out/"actual-response.txt").write_text("".join(fragments))
-            if a.case.startswith("zh"):
+            if a.case.startswith("zh") or a.case=="code-direct":
                 text="".join(visible)
                 (out/"visible-response.txt").write_text(text)
                 report.update(case=a.case,thinking_disabled_requested=(a.case.endswith("-direct")),visible_cjk_chars=len(re.findall(r"[\u4e00-\u9fff]", text)),
