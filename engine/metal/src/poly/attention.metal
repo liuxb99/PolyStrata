@@ -96,8 +96,12 @@ kernel void poly_rope(constant Args& a [[buffer(0)]],uint head [[threadgroup_pos
     threadgroup_barrier(mem_flags::mem_device); // x and y may alias
     for(int i=lane;i<a.dim;i+=32) y[i]=values[i/32];
 }
-inline float cache_value(device void* raw,device void* codes,device void* scales,ulong at) {
-    return codes?float(static_cast<device char*>(codes)[at])*float(static_cast<device half*>(scales)[at/32]):float(static_cast<device half*>(raw)[at]);
+inline float read_q4_kv(device const half* raw,ulong at) {
+    device const uchar* block=reinterpret_cast<device const uchar*>(raw)+(at/32)*18;
+    const uint lane=uint(at%32);
+    const uchar pair=block[2+(lane&15u)];
+    const int q=int(lane<16 ? pair&15u : pair>>4)-8;
+    return float(*reinterpret_cast<device const half*>(block))*float(q);
 }
 // One threadgroup per (kv head * gqa_tile, token, split), grouping up to G_MAX query heads in VGPRs so K and V are
 // read & dequantized once across G_MAX query heads.
@@ -149,7 +153,7 @@ kernel void poly_attention(constant Args& a [[buffer(0)]],threadgroup float* par
                     dot=fma(query[d/32],float(kc[at])*float(ks[at>>5]),dot);
                 }
             } else {
-                for(int d=lane;d<a.dim;d+=32) dot=fma(query[d/32],float(k16[offset+d]),dot);
+                for(int d=lane;d<a.dim;d+=32) dot=fma(query[d/32],(a.kind==4 ? read_q4_kv(k16,offset+d) : float(k16[offset+d])),dot);
             }
             dot=simd_sum(dot)*a.scale;
             const float next=max(maximum,dot);
@@ -161,7 +165,7 @@ kernel void poly_attention(constant Args& a [[buffer(0)]],threadgroup float* par
                     acc[d/32]=fma(wt,float(vc[at])*float(vs[at>>5]),acc[d/32]*kp);
                 }
             } else {
-                for(int d=lane;d<a.dim;d+=32) acc[d/32]=fma(wt,float(v16[offset+d]),acc[d/32]*kp);
+                for(int d=lane;d<a.dim;d+=32) acc[d/32]=fma(wt,(a.kind==4 ? read_q4_kv(v16,offset+d) : float(v16[offset+d])),acc[d/32]*kp);
             }
         }
         if(used==1) {
@@ -219,7 +223,7 @@ kernel void poly_attention(constant Args& a [[buffer(0)]],threadgroup float* par
         if(is_q8) {
             for(int d=lane;d<a.dim;d+=32) { const ulong at=offset+d; kv_reg[d/32]=float(kc[at])*float(ks[at>>5]); }
         } else {
-            for(int d=lane;d<a.dim;d+=32) kv_reg[d/32]=float(k16[offset+d]);
+            for(int d=lane;d<a.dim;d+=32) kv_reg[d/32]=(a.kind==4 ? read_q4_kv(k16,offset+d) : float(k16[offset+d]));
         }
         float keep[G_MAX],weight[G_MAX];
         for(int hp=0;hp<nh_tile;++hp) {
@@ -233,7 +237,7 @@ kernel void poly_attention(constant Args& a [[buffer(0)]],threadgroup float* par
         if(is_q8) {
             for(int d=lane;d<a.dim;d+=32) { const ulong at=offset+d; kv_reg[d/32]=float(vc[at])*float(vs[at>>5]); }
         } else {
-            for(int d=lane;d<a.dim;d+=32) kv_reg[d/32]=float(v16[offset+d]);
+            for(int d=lane;d<a.dim;d+=32) kv_reg[d/32]=(a.kind==4 ? read_q4_kv(v16,offset+d) : float(v16[offset+d]));
         }
         for(int hp=0;hp<nh_tile;++hp) {
             const float kp=keep[hp],wt=weight[hp];

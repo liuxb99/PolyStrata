@@ -106,7 +106,13 @@ void attend(const float* q,const uint16_t* k,const uint16_t* v,int64_t pos,int r
         throw std::invalid_argument("Metal q8 cache rows are kv_heads * dim codes apart");
     if(sinks) throw std::invalid_argument("Metal attention has no attention sinks (Flint)");
     if(rows<=0) return;
-    Args a;a.p[0]=q;a.p[1]=k;a.p[2]=v;a.p[3]=out;a.p[4]=at;
+    const bool packed = kq.packed_q4 || vq.packed_q4;
+    if(packed && (!kq.packed_q4 || !vq.packed_q4 || dim%32 || kq.codes || vq.codes ||
+                  kq.scales || vq.scales || kq.rs || vq.rs || kq.ss || vq.ss))
+        throw std::invalid_argument("Metal packed Q4 attention requires canonical K and V with aligned heads");
+    const void* kp = packed ? static_cast<const void*>(kq.packed_q4) : static_cast<const void*>(k);
+    const void* vp = packed ? static_cast<const void*>(vq.packed_q4) : static_cast<const void*>(v);
+    Args a;a.p[0]=q;a.p[1]=kp;a.p[2]=vp;a.p[3]=out;a.p[4]=at;a.kind=packed?4:0;
     a.p[5]=kq.codes;a.p[6]=kq.scales;a.p[7]=vq.codes;a.p[8]=vq.scales;
     a.dim=dim;a.heads=heads;a.kv=kv;a.pos=pos;a.rows=rows;a.scale=scale;a.window=window;a.ring=ring;a.whole=whole;
     // The keys a token of the call reads: up to its own, within the window.  A recorded launch reads its position on
@@ -139,7 +145,8 @@ void attend(const float* q,const uint16_t* k,const uint16_t* v,int64_t pos,int r
     const size_t shared=(size_t(groups)*size_t(nh_tile)*(dim+2)*4+15)/16*16;
     if(splits>1) { a.stride=splits;a.p[9]=scratch; }
     if(__builtin_expect(gpu::metal::prof_level()>0,0)) {
-        const uint64_t kv_bytes=kq.codes?(uint64_t(keys)*kv*(dim+dim/16)*2ULL):(4ULL*uint64_t(keys)*kv*dim);
+        const uint64_t kv_bytes=packed?(2ULL*uint64_t(keys)*kv*(dim/32)*18ULL):
+            kq.codes?(uint64_t(keys)*kv*(dim+dim/16)*2ULL):(4ULL*uint64_t(keys)*kv*dim);
         const uint64_t b=8ULL*uint64_t(rows)*heads*dim+kv_bytes;
         gpu::metal::prof_push_hint({gpu::metal::ProfCat::Attention,b,4ULL*uint64_t(rows)*heads*uint64_t(keys)*dim});
     }
@@ -147,7 +154,7 @@ void attend(const float* q,const uint16_t* k,const uint16_t* v,int64_t pos,int r
     const size_t at_b=at?16ULL*size_t(rows):0ULL;
     const size_t scr_b=splits>1?4ULL*size_t(splits)*size_t(rows)*size_t(heads)*size_t(dim+2):0ULL;
     if(splits>1) {
-        const void* refs1[10]={q,k,v,nullptr,at,kq.codes,kq.scales,vq.codes,vq.scales,scratch};
+        const void* refs1[10]={q,kp,vp,nullptr,at,kq.codes,kq.scales,vq.codes,vq.scales,scratch};
         const gpu::metal::Access m1[10]={gpu::metal::Access::R,gpu::metal::Access::R,gpu::metal::Access::R,gpu::metal::Access::R,
                                           gpu::metal::Access::R,gpu::metal::Access::R,gpu::metal::Access::R,gpu::metal::Access::R,
                                           gpu::metal::Access::R,gpu::metal::Access::W};
@@ -176,6 +183,13 @@ void attend_batch(void*,const float* q,const uint16_t* k,const uint16_t* v,int64
                   const AttnBias* bias) {
     if(ml_out) throw std::invalid_argument("Metal attention has no streamed pieces (--kv-resident)");
     if(bias) throw std::invalid_argument("Metal attention has no bias by distance (Inkling 2)");
+    // The flash variants currently understand only F16 and Q8. Packed
+    // Q4 uses the direct online-softmax Metal kernel, never an expanded cache.
+    if(kq.packed_q4 || vq.packed_q4) {
+        attend(q,k,v,pos,rows,score,rows,out,dim,heads,kv,scale,s,window,ring,whole,
+               nullptr,0,score_n,kq,vq,sinks,0);
+        return;
+    }
     static const std::string source=metal_detail::read_source(STRATA_POLY_FLASH_SOURCE);
     static const bool ready=[] {
         std::string error;
