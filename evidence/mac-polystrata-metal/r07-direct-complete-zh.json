@@ -1,0 +1,34 @@
+{
+  "ttft_s": 15.063763417070732,
+  "elapsed_s": 18.139209417044185,
+  "usage": {
+    "prompt_tokens": 61,
+    "completion_tokens": 118,
+    "total_tokens": 179,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "fragments": 115,
+  "finish_reason": "stop",
+  "case": "zh384-direct",
+  "thinking_disabled_requested": true,
+  "visible_cjk_chars": 129,
+  "usage_counts_verified": true,
+  "loaded_context": 32768,
+  "unload_verified": true,
+  "guards": [],
+  "verified_topics": [
+    "thermal movement",
+    "ride quality",
+    "maintenance"
+  ],
+  "manual_semantic_check": "PASS single task; not engineering or general correctness proof",
+  "decode_tps": 38.4,
+  "prefill_tps": 71.4,
+  "peak_process_footprint_bytes": 2916410904,
+  "sampled_min_free_pct": 91,
+  "sampled_swap_mib_min": 43372.88,
+  "sampled_swap_mib_max": 43372.88,
+  "visible_response_sha256": "6cb3415a8290c8682db3e393bdbf0044aff5e205f73708ca2e490b6b30dcb950"
+}
