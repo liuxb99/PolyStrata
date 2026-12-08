@@ -36,6 +36,7 @@ def main():
     a.add_argument("verified_o87_shard_hashes_json",type=Path)
     a.add_argument("prompt_ids",type=Path)
     a.add_argument("new_output_dir",type=Path)
+    a.add_argument("--generated-tokens",type=int,choices=(32,256),default=32)
     a=a.parse_args()
     if sp.check_output(["git","-C",str(BASE),"branch","--show-current"],text=True).strip()!="rd/mac-polystrata-metal":
         raise RuntimeError("Wrong workspace")
@@ -61,8 +62,8 @@ def main():
         raise RuntimeError("Insufficient stable preflight pressure/swap")
     if sp.run(["lsof","-nP","-iTCP:8081","-sTCP:LISTEN","-t"],stdout=sp.DEVNULL).returncode==0:
         raise RuntimeError("8081 already owned by another service")
-    arg=[str(exe),"--model",str(models[0]),"--kv","q4_0","--no-draft","--no-gpu-experts",
-         "--max-context","1024","--max-new","32","--prompt-batch","32","--temperature","0",
+    arg=[str(exe),"--model",str(models[0]),"--kv","q4_0","--no-draft","--lookup","0","--no-gpu-experts",
+         "--max-context","1024","--max-new",str(a.generated_tokens),"--eos-ids","2147483647","--prompt-batch","32","--temperature","0",
          "--threads","8","--seed","20261208","--tokens","@"+str(ids)]
     (out/"command.json").write_text(json.dumps(arg)+"\n")
     def on_signal(sig,frame):
@@ -96,8 +97,12 @@ def main():
             (out/"resource.json").write_text(json.dumps(samples,indent=2)+"\n")
     state()
     output=(out/"stdout.txt").read_text()
-    if not re.search(r"(?m)^\d+(,\d+)+$",output):
-        raise RuntimeError("No actual model output IDs")
+    ids_rows=re.findall(r"(?m)^\d+(?:,\d+)+$",output)
+    if len(ids_rows)!=1 or len(ids_rows[0].split(","))!=a.generated_tokens:
+        raise RuntimeError("Unexpected number of actual model output IDs")
+    log=(out/"stderr.txt").read_text()
+    if "Qwen4 q4_0 KV cache" not in log or not re.search(r"\b0 of 0 guessed tokens right\b",log):
+        raise RuntimeError("Expected packed Q4 and zero draft/lookup proposals")
     print("Actual bounded model smoke emitted IDs; review output and receipts before promotion")
 
 if __name__=="__main__":

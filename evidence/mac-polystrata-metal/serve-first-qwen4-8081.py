@@ -86,7 +86,7 @@ def main():
     out=a.output_dir.resolve()
     out.mkdir(mode=0o700,parents=False,exist_ok=False)
     config=out/"test-config.json"
-    cfg={"exe":str(engine),"args":["--model",str(weights),"--kv","q4_0","--no-draft","--no-gpu-experts",
+    cfg={"exe":str(engine),"args":["--model",str(weights),"--kv","q4_0","--no-draft","--lookup","0","--no-gpu-experts",
          "--max-context","32768","--prompt-batch","32","--threads","8"],
          "cwd":str(base),"tokenizer":str(tokenizer),"model_name":"dot-qwen4-metal-check",
          "arch":"qwen4exp","backend":"metal","parallel":1,"log":str(out/"engine.log")}
