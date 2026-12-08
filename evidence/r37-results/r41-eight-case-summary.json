@@ -1,0 +1,20 @@
+{
+  "median_decode_tok_s": {
+    "natural": {
+      "on": 11.945,
+      "off": 15.165
+    },
+    "fixed": {
+      "on": 12.55,
+      "off": 15.4
+    }
+  },
+  "fixed_replay_ids_match": true,
+  "natural_repeatable": {
+    "on": false,
+    "off": false
+  },
+  "natural_mtp_on_off_ids_match": false,
+  "logit_parity": "NOT_TESTED",
+  "warning": "Forced IDs check replay only; never use those hashes to claim logit parity."
+}

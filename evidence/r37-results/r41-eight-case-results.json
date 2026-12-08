@@ -1,0 +1,90 @@
+[
+  {
+    "case": "natural-off-1",
+    "fixed": false,
+    "fixed_ids_match": null,
+    "decode_tps": 15.16,
+    "prefill_tps": 47.7,
+    "draft_accept": 0,
+    "draft_attempt": 0,
+    "generated_hash": "610201da458ed885a0f0c075256b8ffa1d64c084789b5efbc30f4a7bc77cd9f6",
+    "elapsed_s": 41.967
+  },
+  {
+    "case": "natural-on-1",
+    "fixed": false,
+    "fixed_ids_match": null,
+    "decode_tps": 11.73,
+    "prefill_tps": 55.3,
+    "draft_accept": 80,
+    "draft_attempt": 98,
+    "generated_hash": "8d5641ed7d29fe4d1fbc6007fb5c56ee0e01445b086b154dcbbc1ba320d569ba",
+    "elapsed_s": 45.274
+  },
+  {
+    "case": "natural-on-2",
+    "fixed": false,
+    "fixed_ids_match": null,
+    "decode_tps": 12.16,
+    "prefill_tps": 57,
+    "draft_accept": 104,
+    "draft_attempt": 126,
+    "generated_hash": "2ab0b8fb41dab9d160f70d709977f7f1001b446b47da818010e9e8393b58b8fa",
+    "elapsed_s": 43.789
+  },
+  {
+    "case": "natural-off-2",
+    "fixed": false,
+    "fixed_ids_match": null,
+    "decode_tps": 15.17,
+    "prefill_tps": 59.2,
+    "draft_accept": 0,
+    "draft_attempt": 0,
+    "generated_hash": "86f3562d2227fe858b24cad3dea499326e8d69649929e3c083ff1ebb34fa0159",
+    "elapsed_s": 38.893
+  },
+  {
+    "case": "fixed-off-1",
+    "fixed": true,
+    "fixed_ids_match": true,
+    "decode_tps": 15.73,
+    "prefill_tps": 57.6,
+    "draft_accept": 0,
+    "draft_attempt": 0,
+    "generated_hash": "4e7c7ebbe6f2179ecd7f1bb67d66214185e9a0fdd1c25fc3e6ec188e3e793d98",
+    "elapsed_s": 39.054
+  },
+  {
+    "case": "fixed-on-1",
+    "fixed": true,
+    "fixed_ids_match": true,
+    "decode_tps": 12.9,
+    "prefill_tps": 56.7,
+    "draft_accept": 41,
+    "draft_attempt": 53,
+    "generated_hash": "4e7c7ebbe6f2179ecd7f1bb67d66214185e9a0fdd1c25fc3e6ec188e3e793d98",
+    "elapsed_s": 42.113
+  },
+  {
+    "case": "fixed-on-2",
+    "fixed": true,
+    "fixed_ids_match": true,
+    "decode_tps": 12.2,
+    "prefill_tps": 56.5,
+    "draft_accept": 42,
+    "draft_attempt": 57,
+    "generated_hash": "4e7c7ebbe6f2179ecd7f1bb67d66214185e9a0fdd1c25fc3e6ec188e3e793d98",
+    "elapsed_s": 43.141
+  },
+  {
+    "case": "fixed-off-2",
+    "fixed": true,
+    "fixed_ids_match": true,
+    "decode_tps": 15.07,
+    "prefill_tps": 55.7,
+    "draft_accept": 0,
+    "draft_attempt": 0,
+    "generated_hash": "4e7c7ebbe6f2179ecd7f1bb67d66214185e9a0fdd1c25fc3e6ec188e3e793d98",
+    "elapsed_s": 40.059
+  }
+]
