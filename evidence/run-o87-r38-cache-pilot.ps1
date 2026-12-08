@@ -1,5 +1,5 @@
 param(
- [ValidateSet("pilot","large","bounded","forcedtop","forcedzero","forcedone")][string]$Series="pilot"
+ [ValidateSet("pilot","large","bounded","forcedtop","forcedzero","forcedone","forcedbatch64")][string]$Series="pilot"
 )
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot)
@@ -19,7 +19,8 @@ $testExe=Join-Path $dir 'strata-r38-test.exe'
 Copy-Item $exe $testExe
 $model='D:\GGUF\Qwen4-35B-A3B-UD-IQ4_XS\Qwen4-35B-A3B-abliterated-UD-IQ4_XS-00001-of-00002.gguf'
 $threads=if($Series -eq "forcedone"){"1"}else{"16"}
-$base=@('--model',$model,'--basinkv','--basinkv-resident','256','--basinkv-kv-quant','q4_0','--max-context','4352','--prompt-batch','128','--threads',$threads,'--ram-experts-mib','4096','--max-new','256','--tokens',('@'+$prompt),'--temperature','0','--seed','20261208','--eos-ids','2147483647')
+$promptBatch=if($Series -eq "forcedbatch64"){"64"}else{"128"}
+$base=@('--model',$model,'--basinkv','--basinkv-resident','256','--basinkv-kv-quant','q4_0','--max-context','4352','--prompt-batch',$promptBatch,'--threads',$threads,'--ram-experts-mib','4096','--max-new','256','--tokens',('@'+$prompt),'--temperature','0','--seed','20261208','--eos-ids','2147483647')
 $env:STRATA_Q4_SPARSE_CHECKPOINT='1'; $env:STRATA_FREEZE_EXPERTS='1'
 Remove-Item Env:STRATA_GPU_EXPERTS,Env:STRATA_GPU_EXPERT_BUDGET_MIB,Env:STRATA_Q4_CHECKPOINT_AUDIT,Env:STRATA_Q4_BATCH_DRAFT_FUSED,Env:STRATA_Q4_BATCH_TAIL_GRAPH -ErrorAction SilentlyContinue
 $health='http://127.0.0.1:8080/health'
@@ -35,14 +36,14 @@ function Quiet {
  if(!$h.loaded -or $h.max_context -ne 4352){throw 'Original production service not verified'}
 }
 $rows=@()
-$budgets=if($Series -eq 'pilot'){@(0,512,512,0)}elseif($Series -eq 'large'){@(512,1024,1280,1280,1024,512)}elseif($Series -eq "forcedtop"){@(1024,1024)}elseif($Series -in @("forcedzero","forcedone")){@(0,0)}else{@(512,768,1024,1024,768,512)}
+$budgets=if($Series -eq 'pilot'){@(0,512,512,0)}elseif($Series -eq 'large'){@(512,1024,1280,1280,1024,512)}elseif($Series -eq "forcedtop"){@(1024,1024)}elseif($Series -in @("forcedzero","forcedone","forcedbatch64")){@(0,0)}else{@(512,768,1024,1024,768,512)}
 foreach($budget in $budgets){
  $run="budget-$budget-$($rows.Count+1)"
  Quiet
  if((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory -lt 8000000){throw 'Insufficient starting RAM'}
  $env:STRATA_GPU_EXPERT_BUDGET_MIB=[string]$budget
  $arg=$base+@('--window','1','--no-draft','--lookup','0')
- if($Series -in @('forcedtop','forcedzero','forcedone')){
+ if($Series -in @('forcedtop','forcedzero','forcedone','forcedbatch64')){
   $ref=(Get-Content .local-r38-cache-bounded/budget-1024-3.out | Where-Object {$_ -match '^\d+(,\d+){255}$'} | Select-Object -Last 1)
   if(!$ref){throw 'Missing actual 256-token native trajectory'}
   $sha=[Security.Cryptography.SHA256]::Create()
