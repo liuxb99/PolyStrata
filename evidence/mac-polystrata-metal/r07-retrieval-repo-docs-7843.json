@@ -1,0 +1,35 @@
+{
+  "document_prompt_sha256": "682ef6127e9ea99aa4365769c88a73208c7bb211bdb910a47438fd5bd871b2ed",
+  "ttft_s": 84.71711866592523,
+  "elapsed_s": 85.06032262498047,
+  "usage": {
+    "prompt_tokens": 7843,
+    "completion_tokens": 13,
+    "total_tokens": 7856,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "fragments": 12,
+  "finish_reason": "stop",
+  "case": "retrieval-docs-short",
+  "thinking_disabled_requested": true,
+  "visible_cjk_chars": 0,
+  "usage_counts_verified": true,
+  "loaded_context": 32768,
+  "unload_verified": true,
+  "guards": [],
+  "expected": "7cef9524/18/32",
+  "actual": "7cef9524/18/32",
+  "model_load_s": 14.3,
+  "sampled_process_footprint_max_bytes": 3164596096,
+  "free_pct_min": 88,
+  "swap_range_mib": [
+    43356.88,
+    43356.88
+  ],
+  "prod_health_sha256": "8e7f2d953d931f53c37f9663cc834fe3d58daf3909c44e9201725e81a3a7376c",
+  "prefill_tps": 111.5,
+  "decode_tps": 37.9,
+  "scope": "One actual bilingual repository-document fixture, not general quality or 32K validation."
+}
