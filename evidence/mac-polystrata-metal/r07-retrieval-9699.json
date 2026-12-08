@@ -1,0 +1,35 @@
+{
+  "ttft_s": 100.92693258402869,
+  "elapsed_s": 101.24095387500711,
+  "usage": {
+    "prompt_tokens": 9699,
+    "completion_tokens": 10,
+    "total_tokens": 9709,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "fragments": 9,
+  "finish_reason": "stop",
+  "case": "retrieval-direct",
+  "thinking_disabled_requested": true,
+  "visible_cjk_chars": 0,
+  "usage_counts_verified": true,
+  "loaded_context": 32768,
+  "unload_verified": true,
+  "guards": [],
+  "expected_seal": "ORCHID-58317",
+  "actual_seal": "ORCHID-58317",
+  "synthetic_rows": 420,
+  "needle_row": 311,
+  "sampled_process_footprint_max_bytes": 3090622168,
+  "free_pct_min": 90,
+  "swap_range_mib": [
+    43372.88,
+    43372.88
+  ],
+  "prod_health_sha256": "8e7f2d953d931f53c37f9663cc834fe3d58daf3909c44e9201725e81a3a7376c",
+  "prefill_tps": 112.0,
+  "decode_tps": 31.9,
+  "scope": "One synthetic lookup, not a natural-document or 32768-token test."
+}
