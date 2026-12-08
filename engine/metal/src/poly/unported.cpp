@@ -84,12 +84,27 @@ void BasinKvPool::init(const BasinKvConfig&) { unported("BasinKV sparse KV offlo
 void BasinKvPool::destroy() {}
 bool BasinKvPool::is_initialized() const noexcept { return false; }
 bool BasinKvPool::is_using_uva() const noexcept { return false; }
+bool BasinKvPool::packed() const noexcept { return false; }
 const BasinKvConfig& BasinKvPool::config() const noexcept { return impl_->cfg; }
 BasinKvFootprint BasinKvPool::footprint() const noexcept { return {}; }
 void BasinKvPool::reset_all(void*) {}
 void BasinKvPool::reset_layer(int32_t, void*) {}
 void BasinKvPool::truncate_all(int32_t, void*) {}
 void BasinKvPool::truncate_layer(int32_t, int32_t, void*) {}
+// These symbols are used by the shared CUDA-native Packed-Q4 host code.
+// Until the Metal pool exists, reject explicit transactions and row access.
+void BasinKvPool::checkpoint_layer(int32_t, void*) { unported("BasinKV transactions"); }
+void BasinKvPool::commit_layer(int32_t) { unported("BasinKV transactions"); }
+void BasinKvPool::rollback_layer(int32_t, void*) { unported("BasinKV transactions"); }
+void BasinKvPool::materialize_range_packed(int32_t, int32_t, int32_t, void*, void*, void*) {
+    unported("BasinKV packed Q4 materialization");
+}
+void BasinKvPool::export_rows_packed(int32_t, int32_t, int32_t, void*, void*, void*) {
+    unported("BasinKV packed Q4 export");
+}
+void BasinKvPool::import_rows_packed(int32_t, const void*, const void*, int32_t, int32_t, void*) {
+    unported("BasinKV packed Q4 import");
+}
 uint16_t* BasinKvPool::hot_k(int32_t) const noexcept { return nullptr; }
 uint16_t* BasinKvPool::hot_v(int32_t) const noexcept { return nullptr; }
 const long long* BasinKvPool::d_eff_pos(int32_t) const noexcept { return nullptr; }

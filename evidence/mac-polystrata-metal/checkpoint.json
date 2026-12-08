@@ -1,0 +1,11 @@
+{
+  "phase": 1,
+  "base": "ac75057620bf7ca2411c36456ac1a130c31d76ad",
+  "R01": "PARTIAL: hardware, Metal, toolchain, production health and targeted inventory verified",
+  "R02": "PARTIAL: O87 metadata and reference SHA, no competing model hash reads",
+  "R03": "NOT_TESTED: no direct verified transfer yet",
+  "R04": "PARTIAL: compiled shared core, native packed reader and sparse policy gap",
+  "R05": "PASS: macOS arm64 native build and 50-case Metal kernel smoke",
+  "R06-R20": "NOT_TESTED",
+  "next": ["Metal packed-row unit correctness", "Safely resolve direct O87 transfer after timed work", "8081 isolated API guard"]
+}
