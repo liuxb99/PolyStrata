@@ -1,0 +1,27 @@
+{
+  "ttft_s": 20.492678125039674,
+  "elapsed_s": 26.54787683300674,
+  "usage": {
+    "prompt_tokens": 64,
+    "completion_tokens": 256,
+    "total_tokens": 320,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "fragments": 254,
+  "case": "zh256",
+  "visible_cjk_chars": 0,
+  "usage_counts_verified": true,
+  "loaded_context": 32768,
+  "unload_verified": true,
+  "guards": [],
+  "visible_answer_quality": "FAIL_EMPTY",
+  "decode_tps": 42.3,
+  "prefill_tps": 74.0,
+  "peak_footprint_bytes": 2950178424,
+  "min_free_pct": 91,
+  "swap_mib_min": 43380.88,
+  "swap_mib_max": 43380.88,
+  "production_health_hash": "8e7f2d953d931f53c37f9663cc834fe3d58daf3909c44e9201725e81a3a7376c"
+}
