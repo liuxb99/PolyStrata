@@ -55,7 +55,7 @@ def main():
     cli.add_argument("verified_model_dir",type=Path)
     cli.add_argument("passed_cli_dir",type=Path)
     cli.add_argument("output_dir",type=Path)
-    cli.add_argument("--case", choices=("smoke","zh256","zh256-direct","zh384-direct","code-direct","retrieval-direct","retrieval-early"), default="smoke")
+    cli.add_argument("--case", choices=("smoke","zh256","zh256-direct","zh384-direct","code-direct","retrieval-direct","retrieval-early","retrieval-650"), default="smoke")
     a=cli.parse_args()
     from importlib.util import find_spec
     if find_spec("jinja2") is None:
@@ -164,11 +164,13 @@ def main():
                 payload["max_tokens"]=256
                 payload["chat_template_kwargs"]={"enable_thinking":False}
                 payload["messages"][0]["content"]="Write only a Python function clamp(value, low, high). If low > high, raise ValueError. Otherwise return low if value < low, high if value > high, or value. No imports, no commentary, no examples. Use if statements instead of min/max."
-            if a.case in ("retrieval-direct","retrieval-early"):
+            if a.case in ("retrieval-direct","retrieval-early","retrieval-650"):
                 payload["max_tokens"]=64
                 payload["chat_template_kwargs"]={"enable_thinking":False}
-                records=[f"Record {i:04d}: deck batch {i*41%997:03d}, seal {i*739%100000:05d}." for i in range(420)]
+                records=[f"Record {i:04d}: deck batch {i*41%997:03d}, seal {i*739%100000:05d}." for i in range(650 if a.case == "retrieval-650" else 420)]
                 row, seal = (311, "ORCHID-58317") if a.case == "retrieval-direct" else (39, "LANTERN-20842")
+                if a.case == "retrieval-650":
+                    row, seal = (481, "AMBER-63709")
                 records[row]=f"Record {row:04d}: deck batch 564, seal {seal}."
                 payload["messages"][0]["content"]=f"Return only the exact seal for record {row:04d}."+chr(10)+chr(10).join(records)
             fragments=[]; usage=None; done=False; first=None; finish=None
@@ -196,7 +198,7 @@ def main():
                 raise RuntimeError("No actual streamed model result")
             report.update(ttft_s=first,elapsed_s=time.monotonic()-t,usage=usage,fragments=len(fragments),finish_reason=finish)
             (out/"actual-response.txt").write_text("".join(fragments))
-            if a.case.startswith("zh") or a.case in ("code-direct","retrieval-direct","retrieval-early"):
+            if a.case.startswith("zh") or a.case in ("code-direct","retrieval-direct","retrieval-early","retrieval-650"):
                 text="".join(visible)
                 (out/"visible-response.txt").write_text(text)
                 report.update(case=a.case,thinking_disabled_requested=(payload.get("chat_template_kwargs",{}).get("enable_thinking") is False),visible_cjk_chars=len(re.findall(r"[\u4e00-\u9fff]", text)),

@@ -1,0 +1,35 @@
+{
+  "ttft_s": 148.50535883300472,
+  "elapsed_s": 148.80393670802005,
+  "usage": {
+    "prompt_tokens": 14988,
+    "completion_tokens": 9,
+    "total_tokens": 14997,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "fragments": 8,
+  "finish_reason": "stop",
+  "case": "retrieval-650",
+  "thinking_disabled_requested": true,
+  "visible_cjk_chars": 0,
+  "usage_counts_verified": true,
+  "loaded_context": 32768,
+  "unload_verified": true,
+  "guards": [],
+  "expected_seal": "AMBER-63709",
+  "actual_seal": "AMBER-63709",
+  "synthetic_rows": 650,
+  "needle_row": 481,
+  "sampled_process_footprint_max_bytes": 3206014656,
+  "free_pct_min": 90,
+  "swap_range_mib": [
+    43372.88,
+    43372.88
+  ],
+  "prod_health_sha256": "8e7f2d953d931f53c37f9663cc834fe3d58daf3909c44e9201725e81a3a7376c",
+  "prefill_tps": 112.2,
+  "decode_tps": 30.1,
+  "scope": "Synthetic lookup at 14988 consumed tokens, no natural-document or full 32768-token claim."
+}
