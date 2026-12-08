@@ -1,0 +1,16 @@
+{
+  "document_prompt_sha256": "edc4ea5b010d5af0195c0f55287dfbe3bea0ffeab7b8b010f0e46ac6e4f27140",
+  "guards": [
+    "Physical footprint, pressure, swap, or runtime guard"
+  ],
+  "loaded_s": 63.7,
+  "completion_status": "ABORTED_NO_OUTPUT",
+  "engine_native_q4_bytes_per_row": 576,
+  "footprint_max_bytes": 3090065256,
+  "free_pct_min": 90,
+  "swap_range_mib": [
+    43356.88,
+    43356.88
+  ],
+  "root_cause_inference": "Telemetry rules out sampled memory/pressure/swap thresholds; 180 s runtime deadline explains stop. No actual consumed count, no quality claim."
+}
