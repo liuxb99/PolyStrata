@@ -1262,6 +1262,9 @@ int serve(Session& ss, const bool packed_q4) {
     _setmode(_fileno(stdin), _O_BINARY);
 #endif
     static Lines lines;   // its thread may still be in a read when this function returns
+    const char* trace_env = std::getenv("STRATA_DIAG_BATCH_IPC");
+    const bool trace_batch = trace_env && trace_env[0] == '1' && trace_env[1] == '\0';
+    unsigned trace_count = 0;
     Pictures pictures;    // the engine reads the last request's until the next one's are set
     // the experts' use (--expert-profile): as if it was last saved long ago, so that the first answer saves it
     Clock::time_point saved = Clock::now() - std::chrono::milliseconds((long long) kProfileSaveMs);
@@ -1289,6 +1292,8 @@ int serve(Session& ss, const bool packed_q4) {
         const bool guessing = engine.steps_guesses();
         // every slot greedy with no penalty or logit_bias: the card picks, Sampler::pick()'s most_likely() to the token
         const bool on_card = std::all_of(which.begin(), which.end(), [&](size_t b) { return Sampler::greedy(slots[b].s); });
+        if (trace_batch && trace_count++ < 24)
+            std::fprintf(stderr, "strata-poly: IPC diag step_begin slots=%zu\n", seqs.size());
         try {
             if (guessing) {
                 guess.resize(seqs.size());
@@ -1321,6 +1326,8 @@ int serve(Session& ss, const bool packed_q4) {
             return false;
         }
         kept.assign(which.size(), 1);
+        if (trace_batch && trace_count++ < 24)
+            std::fprintf(stderr, "strata-poly: IPC diag step_end slots=%zu\n", seqs.size());
         row_of.resize(which.size());
         picked.resize(2 * which.size());
         for (size_t i = 0, row = 0; i < which.size(); ++i) {
@@ -1467,6 +1474,10 @@ int serve(Session& ss, const bool packed_q4) {
         std::vector<int32_t> bin_ids = lines.take_last_ids();
         if (line == "QUIT") break;
         if (line.empty()) continue;
+        if (trace_batch && trace_count++ < 24)
+            std::fprintf(stderr, "strata-poly: IPC diag command=%s binary_token_count=%zu writing=%d\n",
+                         line.rfind("BGEN", 0) == 0 ? "BGEN" : line.rfind("GEN", 0) == 0 ? "GEN" : "other",
+                         bin_ids.size(), int(writing()));
         // BSTOP <slot>: the slot ends with its next token.  BYIELD: a long read gives way to a shorter one in the
         // other engine only; this one reads it to its end.
         if (line.rfind("BSTOP ", 0) == 0) {

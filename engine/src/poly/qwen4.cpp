@@ -121,8 +121,10 @@ void Qwen4::load_geometry() {
     n_kv_ = shape_i("attention.head_count_kv");
     head_dim_ = shape_i("attention.key_length");
 #if defined(STRATA_GPU_METAL)
+    const char* trial = std::getenv("STRATA_EXPERIMENTAL_METAL_PACKED_Q4_BATCH2");
+    const bool allow_two = opt_.batch == 2 && trial && trial[0] == '1' && trial[1] == '\0';
     if (opt_.kv_format == KvFmt::kQ4_0 &&
-        (head_dim_ % 32 || opt_.basinkv || kv_ring() > 0 || opt_.batch > 0 || opt_.draft))
+        (head_dim_ % 32 || opt_.basinkv || kv_ring() > 0 || (opt_.batch > 0 && !allow_two) || opt_.draft))
         throw std::runtime_error("Metal Qwen4 packed Q4 currently requires aligned heads and dense single-session --no-draft; no BasinKV, host ring or batch");
 #endif
 
@@ -2682,7 +2684,11 @@ void Qwen4::attn_rows(Block& B, CacheSlot& S, int, int n) {
             block_q4_0* vb = (block_q4_0*) seq_buf(r.seq, S.v_q4);
             store_q4_at(k_ + (size_t) i * kv, kb, (int) kv, ai, m, 0, st_);
             store_q4_at(v_ + (size_t) i * kv, vb, (int) kv, ai, m, 0, st_);
-#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_HIP) && !defined(STRATA_USE_HIP)
+#if defined(STRATA_GPU_METAL)
+            kq = {}; vq = {};
+            kq.packed_q4 = kb; vq.packed_q4 = vb;
+#else
+#if !defined(STRATA_GPU_HIP) && !defined(STRATA_USE_HIP)
             const char* native_q4 = std::getenv("STRATA_QWEN4_NATIVE_Q4");
             if (native_q4 && native_q4[0] == '1') {
                 kq = {}; vq = {};
@@ -2693,6 +2699,7 @@ void Qwen4::attn_rows(Block& B, CacheSlot& S, int, int n) {
             dequant_q4_to_q8(kb, (int8_t*) kq.codes, (uint16_t*) kq.scales, (int) kv, m, st_, ai);
             dequant_q4_to_q8(vb, (int8_t*) vq.codes, (uint16_t*) vq.scales, (int) kv, m, st_, ai);
             }
+#endif
         } else if (q8) {
             kq = {(int8_t*) seq_buf(r.seq, S.k_codes), (uint16_t*) seq_buf(r.seq, S.k_scales), kv_rs_};
             vq = {(int8_t*) seq_buf(r.seq, S.v_codes), (uint16_t*) seq_buf(r.seq, S.v_scales), kv_rs_};
