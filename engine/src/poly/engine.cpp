@@ -11104,6 +11104,37 @@ void Engine::eval(const int32_t* tokens, int n, bool want_logits) {
     // behind the logits: the caller has them while the card does this
     if (draft_) draft_rows(tokens, ahead_pos_ == pos_ && tokens[0] == ahead_tok_ ? 1 : 0, n);
     on_eval_done(pos_, n);
+    // A bounded, opt-in observation, not a deterministic fast path.
+    static const bool sample_q4_carry = [] {
+        const char* v = std::getenv("STRATA_DIAG_Q4_CARRY_SAMPLE");
+        return v && v[0] == '1' && v[1] == '\0';
+    }();
+    static const long carry_position = [] {
+        const char* v = std::getenv("STRATA_DIAG_Q4_CARRY_POS");
+        if (!v || !*v) return 0L;
+        char* end = nullptr;
+        const long n = std::strtol(v, &end, 10);
+        return end && *end == '\0' && n > 0 && n <= 4096 ? n : -1L;
+    }();
+    if (sample_q4_carry && state_ && rec_n_ >= 32 &&
+        ((carry_position == 0 && (pos_ + n == 1024 || pos_ + n == 1025 || pos_ + n == 1081)) || pos_ + n == carry_position)) {
+        const size_t count = (size_t) rec_n_;
+        constexpr size_t width = 16;
+        constexpr size_t stripes = 16;
+        float sample[stripes * width]{};
+        for (size_t i = 0; i < stripes; ++i) {
+            const size_t offset = (count - width) * i / (stripes - 1);
+            ck(cudaMemcpyAsync(sample + i * width, state_ + offset, width * sizeof(float),
+                cudaMemcpyDeviceToHost, cs(st_)), "diag Q4 carry sample");
+        }
+        sync_st("diag Q4 carry sample");
+        const auto* bytes = reinterpret_cast<const unsigned char*>(sample);
+        unsigned long long hash = 14695981039346656037ULL;
+        for (size_t j = 0; j < sizeof(sample); ++j)
+            hash = (hash ^ bytes[j]) * 1099511628211ULL;
+        std::fprintf(stderr, "Q4_CARRY_SAMPLE pos=%lld count=%zu bytes=%zu fnv64=%016llx\n",
+            (long long)(pos_ + n), count, sizeof(sample), hash);
+    }
     pos_ += n;
     stats_.tokens += n;
 }
